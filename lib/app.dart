@@ -4,6 +4,7 @@ import 'screens/ibadah_screen.dart';
 import 'screens/quotes_screen.dart';
 import 'screens/schedule_screen.dart';
 import 'screens/tracker_screen.dart';
+import 'screens/wallpaper_alarm_screen.dart';
 import 'state/sakinah_state.dart';
 import 'widgets/prayer_lock_overlay.dart';
 
@@ -26,16 +27,12 @@ class _SakinahAppState extends State<SakinahApp> {
     super.initState();
     _ownsState = widget.state == null;
     _state = widget.state ?? SakinahState();
-    if (_ownsState) {
-      _state.init();
-    }
+    if (_ownsState) _state.init();
   }
 
   @override
   void dispose() {
-    if (_ownsState) {
-      _state.dispose();
-    }
+    if (_ownsState) _state.dispose();
     super.dispose();
   }
 
@@ -57,49 +54,72 @@ class _SakinahAppState extends State<SakinahApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Sakinah',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: const Color(0xFFF6F3EA),
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF0E4D3A),
-          primary: const Color(0xFF0E4D3A),
-          secondary: const Color(0xFFC6933A),
-          surface: Colors.white,
-        ),
-      ),
-      home: AnimatedBuilder(
-        animation: _state,
-        builder: (context, _) {
-          final pages = [
-            ScheduleScreen(state: _state),
-            QuotesScreen(state: _state),
-            TrackerScreen(state: _state),
-            IbadahScreen(state: _state),
-          ];
+    return AnimatedBuilder(
+      animation: _state,
+      builder: (context, _) {
+        final pages = [
+          ScheduleScreen(state: _state),
+          WallpaperAlarmScreen(state: _state),
+          QuotesScreen(state: _state),
+          TrackerScreen(state: _state),
+          IbadahScreen(state: _state),
+        ];
 
-          return Stack(
+        final lightTheme = ThemeData(
+          useMaterial3: true,
+          scaffoldBackgroundColor: const Color(0xFFFAF9F5),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF114232),
+            primary: const Color(0xFF114232),
+            secondary: const Color(0xFFC6933A),
+            surface: Colors.white,
+          ),
+        );
+
+        final darkTheme = ThemeData(
+          useMaterial3: true,
+          brightness: Brightness.dark,
+          scaffoldBackgroundColor: const Color(0xFF0C141D),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF16654A),
+            brightness: Brightness.dark,
+            primary: const Color(0xFFBEF264),
+            secondary: const Color(0xFFE5B75A),
+            surface: const Color(0xFF15212F),
+          ),
+        );
+
+        return MaterialApp(
+          title: 'Sakinah',
+          debugShowCheckedModeBanner: false,
+          theme: lightTheme,
+          darkTheme: darkTheme,
+          themeMode: _state.darkMode ? ThemeMode.dark : ThemeMode.light,
+          home: Stack(
             children: [
               Scaffold(
                 appBar: AppBar(
-                  backgroundColor: const Color(0xFFF6F3EA),
+                  backgroundColor: _state.darkMode
+                      ? const Color(0xFF0C141D)
+                      : const Color(0xFFFAF9F5),
                   surfaceTintColor: Colors.transparent,
                   title: const Row(
                     children: [
-                      Icon(Icons.nights_stay_rounded, color: Color(0xFF0E4D3A)),
+                      Icon(Icons.nights_stay_rounded, color: Color(0xFF114232)),
                       SizedBox(width: 8),
-                      Text(
-                        'Sakinah',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF093528),
-                        ),
-                      ),
+                      Text('Sakinah', style: TextStyle(fontWeight: FontWeight.w800)),
                     ],
                   ),
                   actions: [
+                    IconButton(
+                      tooltip: 'Mode Gelap / Terang',
+                      onPressed: _state.toggleDarkMode,
+                      icon: Icon(
+                        _state.darkMode
+                            ? Icons.light_mode_rounded
+                            : Icons.dark_mode_rounded,
+                      ),
+                    ),
                     if (_state.isSyncing)
                       const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 12),
@@ -119,26 +139,26 @@ class _SakinahAppState extends State<SakinahApp> {
                           size: 18,
                         ),
                         label: Text(
-                          _state.userSession != null ? 'Tersinkron' : 'Masuk Google',
+                          _state.userSession != null ? 'Tersinkron' : 'Masuk',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                   ],
                 ),
-                body: IndexedStack(
-                  index: _tabIndex,
-                  children: pages,
-                ),
+                body: IndexedStack(index: _tabIndex, children: pages),
                 bottomNavigationBar: NavigationBar(
                   selectedIndex: _tabIndex,
-                  backgroundColor: Colors.white,
-                  indicatorColor: const Color(0xFFE5F1EC),
                   onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
                   destinations: const [
                     NavigationDestination(
                       icon: Icon(Icons.mosque_outlined),
                       selectedIcon: Icon(Icons.mosque_rounded),
                       label: 'Jadwal',
+                    ),
+                    NavigationDestination(
+                      icon: Icon(Icons.wallpaper_outlined),
+                      selectedIcon: Icon(Icons.wallpaper_rounded),
+                      label: 'Wallpaper',
                     ),
                     NavigationDestination(
                       icon: Icon(Icons.menu_book_outlined),
@@ -153,7 +173,7 @@ class _SakinahAppState extends State<SakinahApp> {
                     NavigationDestination(
                       icon: Icon(Icons.explore_outlined),
                       selectedIcon: Icon(Icons.explore_rounded),
-                      label: 'Kiblat',
+                      label: 'Ibadah',
                     ),
                   ],
                 ),
@@ -163,9 +183,9 @@ class _SakinahAppState extends State<SakinahApp> {
                   child: PrayerLockOverlay(state: _state),
                 ),
             ],
-          );
-        },
-      ),
+          ),
+        );
+      },
     );
   }
 }

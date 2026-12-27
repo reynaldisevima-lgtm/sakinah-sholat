@@ -45,6 +45,8 @@
 	<string>Sakinah menggunakan sensor kompas dan lokasi untuk menentukan arah Kiblat secara akurat.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Sakinah memerlukan akses galeri untuk melampirkan foto bukti sholat.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Sakinah memerlukan izin simpan foto untuk menyimpan Wallpaper Ayat &amp; Jadwal Sholat ke Galeri iPhone.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

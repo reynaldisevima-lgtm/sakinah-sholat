@@ -1,3 +1,4 @@
+import AudioToolbox
 import AuthenticationServices
 import CoreLocation
 import Flutter
@@ -63,13 +64,23 @@ final class SakinahNativeBridge: NSObject,
       let args = call.arguments as? [String: Any]
       let items = args?["items"] as? [[String: Any]] ?? []
       scheduleNotifications(items: items, result: result)
+    case "playTestAlarmSound":
+      AudioServicesPlaySystemSound(1005)
+      result(true)
+    case "setWallpaper":
+      let args = call.arguments as? [String: Any]
+      if let typedData = args?["bytes"] as? FlutterStandardTypedData,
+         let img = UIImage(data: typedData.data) {
+        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+        result("saved_to_photos")
+      } else {
+        result(nil)
+      }
     case "shareText":
       let args = call.arguments as? [String: Any]
       let text = args?["text"] as? String ?? ""
       shareText(text: text, result: result)
     case "setLockTaskMode":
-      // iOS does not allow programmatic OS kiosk lock without MDM;
-      // in-app PrayerLockOverlay handles locking cleanly.
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -87,11 +98,7 @@ final class SakinahNativeBridge: NSObject,
   }
 
   private func presentImagePicker(source: String, result: @escaping FlutterResult) {
-    guard pendingPhotoResult == nil else {
-      result(nil)
-      return
-    }
-    guard let presenter = topViewController() else {
+    guard pendingPhotoResult == nil, let presenter = topViewController() else {
       result(nil)
       return
     }
@@ -124,8 +131,7 @@ final class SakinahNativeBridge: NSObject,
     }
     let resized = resizeImage(image: image, maxSide: 720)
     if let data = resized.jpegData(compressionQuality: 0.65) {
-      let b64 = data.base64EncodedString()
-      pendingPhotoResult?("data:image/jpeg;base64,\(b64)")
+      pendingPhotoResult?("data:image/jpeg;base64,\(data.base64EncodedString())")
     } else {
       pendingPhotoResult?(nil)
     }
@@ -138,17 +144,12 @@ final class SakinahNativeBridge: NSObject,
     guard maxDim > maxSide else { return image }
     let scale = maxSide / maxDim
     let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-    let renderer = UIGraphicsImageRenderer(size: newSize)
-    return renderer.image { _ in
+    return UIGraphicsImageRenderer(size: newSize).image { _ in
       image.draw(in: CGRect(origin: .zero, size: newSize))
     }
   }
 
-  private func startWebAuth(
-    urlString: String,
-    scheme: String,
-    result: @escaping FlutterResult
-  ) {
+  private func startWebAuth(urlString: String, scheme: String, result: @escaping FlutterResult) {
     guard let url = URL(string: urlString) else {
       result(FlutterError(code: "INVALID_URL", message: "URL login tidak valid.", details: nil))
       return
@@ -178,21 +179,14 @@ final class SakinahNativeBridge: NSObject,
     return ASPresentationAnchor()
   }
 
-  private func scheduleNotifications(
-    items: [[String: Any]],
-    result: @escaping FlutterResult
-  ) {
+  private func scheduleNotifications(items: [[String: Any]], result: @escaping FlutterResult) {
     let center = UNUserNotificationCenter.current()
     center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
       guard granted else {
         DispatchQueue.main.async { result(false) }
         return
       }
-      let ids = items.compactMap { item -> String? in
-        guard let key = item["key"] as? String else { return nil }
-        return "sakinah_prayer_\(key)"
-      }
-      center.removePendingNotificationRequests(withIdentifiers: ids)
+      center.removeAllPendingNotificationRequests()
 
       for item in items {
         guard let key = item["key"] as? String,
@@ -211,12 +205,7 @@ final class SakinahNativeBridge: NSObject,
         comps.hour = hour
         comps.minute = minute
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-        let req = UNNotificationRequest(
-          identifier: "sakinah_prayer_\(key)",
-          content: content,
-          trigger: trigger
-        )
-        center.add(req)
+        center.add(UNNotificationRequest(identifier: "sakinah_prayer_\(key)", content: content, trigger: trigger))
       }
       DispatchQueue.main.async { result(true) }
     }
@@ -230,12 +219,7 @@ final class SakinahNativeBridge: NSObject,
     let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
     if let popover = activity.popoverPresentationController {
       popover.sourceView = presenter.view
-      popover.sourceRect = CGRect(
-        x: presenter.view.bounds.midX,
-        y: presenter.view.bounds.midY,
-        width: 0,
-        height: 0
-      )
+      popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
     }
     presenter.present(activity, animated: true)
     result(true)

@@ -12,38 +12,50 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  test('Kemenag offline calculator produces valid 5 daily prayer times for Jakarta', () {
+  test('Kemenag offline calculator produces 5 prayers plus Imsak, Terbit, Dhuha', () {
     final jakarta = indonesianCities.first;
-    final times = PrayerCalculator.computeKemenagOffline(
+    final res = PrayerCalculator.computeFullKemenagOffline(
       DateTime(2026, 12, 27),
       jakarta,
     );
-    expect(times.length, 5);
-    final subuh = PrayerCalculator.hhmmToMinutes(times[PrayerKey.subuh]!);
-    final dzuhur = PrayerCalculator.hhmmToMinutes(times[PrayerKey.dzuhur]!);
-    final ashar = PrayerCalculator.hhmmToMinutes(times[PrayerKey.ashar]!);
-    final maghrib = PrayerCalculator.hhmmToMinutes(times[PrayerKey.maghrib]!);
-    final isya = PrayerCalculator.hhmmToMinutes(times[PrayerKey.isya]!);
+    expect(res.times.length, 5);
+    final imsak = PrayerCalculator.hhmmToMinutes(res.imsak);
+    final subuh = PrayerCalculator.hhmmToMinutes(res.times[PrayerKey.subuh]!);
+    final terbit = PrayerCalculator.hhmmToMinutes(res.terbit);
+    final dhuha = PrayerCalculator.hhmmToMinutes(res.dhuha);
+    final dzuhur = PrayerCalculator.hhmmToMinutes(res.times[PrayerKey.dzuhur]!);
+    final ashar = PrayerCalculator.hhmmToMinutes(res.times[PrayerKey.ashar]!);
+    final maghrib = PrayerCalculator.hhmmToMinutes(res.times[PrayerKey.maghrib]!);
+    final isya = PrayerCalculator.hhmmToMinutes(res.times[PrayerKey.isya]!);
 
-    expect(subuh, lessThan(dzuhur));
+    expect(imsak, lessThan(subuh));
+    expect(subuh, lessThan(terbit));
+    expect(terbit, lessThan(dhuha));
+    expect(dhuha, lessThan(dzuhur));
     expect(dzuhur, lessThan(ashar));
     expect(ashar, lessThan(maghrib));
     expect(maghrib, lessThan(isya));
   });
 
-  test('Qibla bearing for Jakarta is roughly WNW (~295 degrees)', () {
+  test('Qibla bearing and distance for Jakarta are accurate (~295 deg, ~7920 km)', () {
     final jakarta = indonesianCities.first;
     final bearing = PrayerCalculator.calculateQiblaBearing(
       jakarta.latitude,
       jakarta.longitude,
     );
+    final distKm = PrayerCalculator.calculateDistanceToKabahKm(
+      jakarta.latitude,
+      jakarta.longitude,
+    );
     expect(bearing, greaterThan(290.0));
     expect(bearing, lessThan(300.0));
+    expect(distKm, greaterThan(7800));
+    expect(distKm, lessThan(8050));
   });
 
   test('Prayer Lock Screen locks when active prayer has no photo and unlocks after photo proof', () async {
     final state = SakinahState(autoStartTimers: false);
-    state.now = DateTime(2026, 12, 27, 13, 0); // After Dzuhur
+    state.now = DateTime(2026, 12, 27, 13, 0);
     state.lockScreenEnabled = true;
 
     expect(state.currentActivePrayer, PrayerKey.dzuhur);
@@ -59,7 +71,7 @@ void main() {
     expect(state.totalPhotoProofs, 1);
   });
 
-  testWidgets('SakinahApp renders schedule, quotes tab, and lock overlay preview', (tester) async {
+  testWidgets('SakinahApp renders schedule, Wallpaper & Alarm studio, quotes, and lock overlay', (tester) async {
     final state = SakinahState(autoStartTimers: false);
     state.lockScreenEnabled = false;
 
@@ -68,6 +80,10 @@ void main() {
 
     expect(find.text('Sakinah'), findsOneWidget);
     expect(find.text('Jadwal Sholat Hari Ini'), findsOneWidget);
+
+    await tester.tap(find.text('Wallpaper'));
+    await tester.pump();
+    expect(find.text('Studio Wallpaper Ayat & Jadwal Sholat'), findsOneWidget);
 
     await tester.tap(find.text("Al-Qur'an"));
     await tester.pump();

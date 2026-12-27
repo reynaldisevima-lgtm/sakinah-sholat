@@ -8,11 +8,19 @@ import '../models/sakinah_models.dart';
 class PrayerScheduleResult {
   const PrayerScheduleResult({
     required this.times,
+    required this.imsak,
+    required this.terbit,
+    required this.dhuha,
+    required this.tahajud,
     required this.source,
     required this.hijriDate,
   });
 
   final Map<PrayerKey, String> times;
+  final String imsak;
+  final String terbit;
+  final String dhuha;
+  final String tahajud;
   final String source;
   final String hijriDate;
 }
@@ -31,8 +39,29 @@ class PrayerCalculator {
     return (theta + 360.0) % 360.0;
   }
 
+  /// Great-circle distance in kilometers from (latitude, longitude) to Ka'bah.
+  static int calculateDistanceToKabahKm(double latitude, double longitude) {
+    const earthRadiusKm = 6371.0;
+    const rad = math.pi / 180.0;
+    final dLat = (21.422487 - latitude) * rad;
+    final dLng = (39.826206 - longitude) * rad;
+    final a = math.pow(math.sin(dLat / 2), 2) +
+        math.cos(latitude * rad) *
+            math.cos(21.422487 * rad) *
+            math.pow(math.sin(dLng / 2), 2);
+    return (earthRadiusKm * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)))
+        .round();
+  }
+
   /// Offline Kemenag RI astronomical calculation (Fajr 20°, Isha 18°, Shafi'i Asr, +2m ihtiyati).
   static Map<PrayerKey, String> computeKemenagOffline(
+    DateTime date,
+    CityInfo city,
+  ) {
+    return computeFullKemenagOffline(date, city).times;
+  }
+
+  static PrayerScheduleResult computeFullKemenagOffline(
     DateTime date,
     CityInfo city,
   ) {
@@ -85,6 +114,9 @@ class PrayerCalculator {
     }
 
     final subuh = transit - hourAngle(-20.0) + 2.0 / 60.0;
+    final imsak = subuh - 10.0 / 60.0;
+    final terbit = transit - hourAngle(-0.8333);
+    final dhuha = terbit + 25.0 / 60.0;
     final dzuhur = transit + 2.0 / 60.0;
     final asrAlt =
         math.atan(1.0 / (1.0 + math.tan((city.latitude - decl).abs() * rad))) *
@@ -93,13 +125,21 @@ class PrayerCalculator {
     final maghrib = transit + hourAngle(-0.8333) + 2.0 / 60.0;
     final isya = transit + hourAngle(-18.0) + 2.0 / 60.0;
 
-    return {
-      PrayerKey.subuh: _hoursToHHMM(subuh),
-      PrayerKey.dzuhur: _hoursToHHMM(dzuhur),
-      PrayerKey.ashar: _hoursToHHMM(ashar),
-      PrayerKey.maghrib: _hoursToHHMM(maghrib),
-      PrayerKey.isya: _hoursToHHMM(isya),
-    };
+    return PrayerScheduleResult(
+      times: {
+        PrayerKey.subuh: _hoursToHHMM(subuh),
+        PrayerKey.dzuhur: _hoursToHHMM(dzuhur),
+        PrayerKey.ashar: _hoursToHHMM(ashar),
+        PrayerKey.maghrib: _hoursToHHMM(maghrib),
+        PrayerKey.isya: _hoursToHHMM(isya),
+      },
+      imsak: _hoursToHHMM(imsak),
+      terbit: _hoursToHHMM(terbit),
+      dhuha: _hoursToHHMM(dhuha),
+      tahajud: '02:30',
+      source: 'Kalkulasi Kemenag RI (Offline)',
+      hijriDate: '',
+    );
   }
 
   static String _hoursToHHMM(double hours) {
@@ -131,6 +171,7 @@ class PrayerCalculator {
     CityInfo city, {
     http.Client? client,
   }) async {
+    final offline = computeFullKemenagOffline(date, city);
     final httpClient = client ?? http.Client();
     final dd = date.day.toString().padLeft(2, '0');
     final mm = date.month.toString().padLeft(2, '0');
@@ -147,7 +188,16 @@ class PrayerCalculator {
         final data = decoded['data'] as Map<String, dynamic>?;
         final timings = data?['timings'] as Map<String, dynamic>?;
         if (timings != null) {
-          String clean(dynamic v) => v.toString().substring(0, 5);
+          String clean(dynamic v, String fb) {
+            final s = v?.toString() ?? '';
+            return s.length >= 5 ? s.substring(0, 5) : fb;
+          }
+
+          final terbit = clean(timings['Sunrise'], offline.terbit);
+          final dhuhaMins = hhmmToMinutes(terbit) + 25;
+          final dhuha =
+              '${((dhuhaMins ~/ 60) % 24).toString().padLeft(2, '0')}:${(dhuhaMins % 60).toString().padLeft(2, '0')}';
+
           final hijri = data?['date']?['hijri'] as Map<String, dynamic>?;
           final hijriText = hijri == null
               ? ''
@@ -155,27 +205,26 @@ class PrayerCalculator {
                   .trim();
           return PrayerScheduleResult(
             times: {
-              PrayerKey.subuh: clean(timings['Fajr']),
-              PrayerKey.dzuhur: clean(timings['Dhuhr']),
-              PrayerKey.ashar: clean(timings['Asr']),
-              PrayerKey.maghrib: clean(timings['Maghrib']),
-              PrayerKey.isya: clean(timings['Isha']),
+              PrayerKey.subuh: clean(timings['Fajr'], offline.times[PrayerKey.subuh]!),
+              PrayerKey.dzuhur: clean(timings['Dhuhr'], offline.times[PrayerKey.dzuhur]!),
+              PrayerKey.ashar: clean(timings['Asr'], offline.times[PrayerKey.ashar]!),
+              PrayerKey.maghrib: clean(timings['Maghrib'], offline.times[PrayerKey.maghrib]!),
+              PrayerKey.isya: clean(timings['Isha'], offline.times[PrayerKey.isya]!),
             },
+            imsak: clean(timings['Imsak'], offline.imsak),
+            terbit: terbit,
+            dhuha: dhuha,
+            tahajud: '02:30',
             source: 'Kemenag RI',
             hijriDate: hijriText,
           );
         }
       }
     } catch (_) {
-      // Fall back to offline Kemenag calculation cleanly.
+      // Fall back to offline calculation.
     } finally {
       if (client == null) httpClient.close();
     }
-
-    return PrayerScheduleResult(
-      times: computeKemenagOffline(date, city),
-      source: 'Kalkulasi Kemenag RI (Offline)',
-      hijriDate: '',
-    );
+    return offline;
   }
 }

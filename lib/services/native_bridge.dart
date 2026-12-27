@@ -5,7 +5,6 @@ class NativeBridge {
   static const EventChannel _compassChannel = EventChannel('sakinah/compass');
 
   /// Opens camera or gallery and returns a compressed JPEG data URL (data:image/jpeg;base64,...).
-  /// Returns null if user canceled.
   static Future<String?> capturePrayerPhoto({required String source}) async {
     try {
       return await _channel.invokeMethod<String>(
@@ -41,7 +40,7 @@ class NativeBridge {
     }
   }
 
-  /// Schedules daily local notifications for all 5 prayers.
+  /// Schedules daily local alarm notifications for enabled prayers (and optional pre-adzan reminders).
   static Future<bool> schedulePrayerNotifications(
     List<Map<String, dynamic>> items,
   ) async {
@@ -56,6 +55,35 @@ class NativeBridge {
     }
   }
 
+  /// Plays a brief test alarm chime on Android/iOS.
+  static Future<bool> playTestAlarmSound() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('playTestAlarmSound');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Sets HD PNG bytes as Android Wallpaper ('home', 'lock', 'both') or saves to iOS Photos Library.
+  /// Returns 'applied' on Android, 'saved_to_photos' on iOS, or null if unsupported/failed.
+  static Future<String?> setWallpaper(
+    Uint8List pngBytes, {
+    String target = 'both',
+  }) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'setWallpaper',
+        {
+          'bytes': pngBytes,
+          'target': target,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Enables or disables Android Lock Task (Screen Pinning) when Prayer Lock Screen is active.
   static Future<void> setLockTaskMode(bool enabled) async {
     try {
@@ -63,9 +91,7 @@ class NativeBridge {
         'setLockTaskMode',
         {'enabled': enabled},
       );
-    } catch (_) {
-      // Unsupported on platforms without LockTask or user declined pinning.
-    }
+    } catch (_) {}
   }
 
   /// Opens native share sheet for sharing Quranic verses.

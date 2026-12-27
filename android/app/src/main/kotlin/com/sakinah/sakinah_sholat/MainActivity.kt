@@ -5,6 +5,7 @@ import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,8 +15,12 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
@@ -59,13 +64,23 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                         val ok = schedulePrayerAlarms(items)
                         result.success(ok)
                     }
+                    "playTestAlarmSound" -> {
+                        result.success(playBriefAlarmTone())
+                    }
+                    "setWallpaper" -> {
+                        val bytes = call.argument<ByteArray>("bytes")
+                        val target = call.argument<String>("target") ?: "both"
+                        if (bytes == null || bytes.isEmpty()) {
+                            result.success(null)
+                        } else {
+                            result.success(applyDeviceWallpaper(bytes, target))
+                        }
+                    }
                     "setLockTaskMode" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         try {
                             if (enabled) startLockTask() else stopLockTask()
-                        } catch (_: Exception) {
-                            // Screen pinning is optional if user declines or device restricts it.
-                        }
+                        } catch (_: Exception) {}
                         result.success(null)
                     }
                     "shareText" -> {
@@ -105,6 +120,43 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     compassSink = null
                 }
             })
+    }
+
+    private fun applyDeviceWallpaper(bytes: ByteArray, target: String): String? {
+        return try {
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val wm = WallpaperManager.getInstance(applicationContext)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val flags = when (target) {
+                    "home" -> WallpaperManager.FLAG_SYSTEM
+                    "lock" -> WallpaperManager.FLAG_LOCK
+                    else -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+                }
+                wm.setBitmap(bitmap, null, true, flags)
+            } else {
+                wm.setBitmap(bitmap)
+            }
+            "applied"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun playBriefAlarmTone(): Boolean {
+        return try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val ringtone = RingtoneManager.getRingtone(applicationContext, uri) ?: return false
+            ringtone.play()
+            Handler(Looper.getMainLooper()).postDelayed({
+                try {
+                    if (ringtone.isPlaying) ringtone.stop()
+                } catch (_: Exception) {}
+            }, 2500)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun launchPhotoPicker(source: String, result: MethodChannel.Result) {
@@ -205,12 +257,20 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
             val channel = NotificationChannel(
                 PrayerAlarmReceiver.CHANNEL_ID,
-                "Pengingat Waktu Sholat",
+                "Alarm Pengingat Waktu Sholat",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifikasi waktu sholat 5 waktu Sakinah"
+                description = "Alarm & notifikasi waktu sholat 5 waktu + pra-adzan Sakinah"
+                setSound(alarmUri, audioAttrs)
+                enableVibration(true)
             }
             val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
@@ -272,7 +332,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
 class PrayerAlarmReceiver : BroadcastReceiver() {
     companion object {
-        const val CHANNEL_ID = "sakinah_prayer_reminders"
+        const val CHANNEL_ID = "sakinah_prayer_alarms"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -303,6 +363,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             .setContentText(body)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentIntent(pi)
+            .setCategory(android.app.Notification.CATEGORY_ALARM)
             .setAutoCancel(true)
             .build()
 

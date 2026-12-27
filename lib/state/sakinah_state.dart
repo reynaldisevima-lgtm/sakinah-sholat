@@ -21,30 +21,50 @@ class SakinahState extends ChangeNotifier {
   final bool _autoStartTimers;
 
   static const _kCityKey = 'sakinah_city';
+  static const _kDarkModeKey = 'sakinah_dark_mode';
   static const _kLockEnabledKey = 'sakinah_lock_enabled';
+  static const _kAlarmEnabledKey = 'sakinah_alarm_enabled';
+  static const _kAdzanSoundKey = 'sakinah_adzan_sound';
   static const _kReminderMinsKey = 'sakinah_reminder_mins';
+  static const _kSunnahKey = 'sakinah_sunnah_done';
   static const _kLogsKey = 'sakinah_prayer_logs';
   static const _kFavsKey = 'sakinah_favorite_quotes';
   static const _kTasbihCountKey = 'sakinah_tasbih_count';
   static const _kTasbihPresetKey = 'sakinah_tasbih_preset';
   static const _kSessionKey = 'sakinah_cloud_session';
 
+  bool darkMode = false;
   CityInfo city = indonesianCities.first;
   Map<PrayerKey, String> prayerTimes = PrayerCalculator.computeKemenagOffline(
     DateTime.now(),
     indonesianCities.first,
   );
+  String imsakTime = '04:04';
+  String terbitTime = '05:36';
+  String dhuhaTime = '06:01';
+  String tahajudTime = '02:30';
   String prayerSource = 'Kalkulasi Kemenag RI';
   String hijriDate = '';
 
   bool lockScreenEnabled = true;
+  bool alarmEnabled = true;
   int reminderMinutesBefore = 10;
+  String selectedAdzanSound = adzanSoundPresets.first['id']!;
+  final Map<PrayerKey, bool> alarmEnabledMap = {
+    for (final k in PrayerKey.values) k: true,
+  };
   DateTime? snoozeUntil;
   bool forcePreviewLock = false;
 
   String selectedMood = 'semua';
   int currentQuoteIndex = DateTime.now().day % quranQuotes.length;
+  String wallpaperThemeId = wallpaperThemes.first.id;
+  String wallpaperQuoteId = quranQuotes.first.id;
+  bool wpShowSchedule = true;
+  bool wpShowDate = true;
+  bool wpShowArabic = true;
 
+  final Set<String> sunnahDoneIds = {};
   String tasbihPresetId = dzikirPresets.first.id;
   int tasbihCount = 0;
   double compassHeading = 0;
@@ -54,7 +74,6 @@ class SakinahState extends ChangeNotifier {
 
   CloudUserSession? userSession;
   bool isSyncing = false;
-  String? statusMessage;
 
   Timer? _clockTimer;
   StreamSubscription<double>? _compassSub;
@@ -67,6 +86,16 @@ class SakinahState extends ChangeNotifier {
   DzikirPreset get activeDzikir => dzikirPresets.firstWhere(
         (d) => d.id == tasbihPresetId,
         orElse: () => dzikirPresets.first,
+      );
+
+  WallpaperThemePreset get activeWallpaperTheme => wallpaperThemes.firstWhere(
+        (t) => t.id == wallpaperThemeId,
+        orElse: () => wallpaperThemes.first,
+      );
+
+  QuranQuote get activeWallpaperQuote => quranQuotes.firstWhere(
+        (q) => q.id == wallpaperQuoteId,
+        orElse: () => quranQuotes.first,
       );
 
   List<QuranQuote> get filteredQuotes {
@@ -85,49 +114,54 @@ class SakinahState extends ChangeNotifier {
   double get qiblaBearing =>
       PrayerCalculator.calculateQiblaBearing(city.latitude, city.longitude);
 
+  int get distanceToKabahKm =>
+      PrayerCalculator.calculateDistanceToKabahKm(city.latitude, city.longitude);
+
   PrayerLog? logForToday(PrayerKey key) {
     final dateKey = PrayerCalculator.formatDateKey(now);
     return _prayerLogs['${dateKey}_${key.id}'];
   }
 
-  /// Most recent prayer whose time has arrived today (null before Subuh).
   PrayerKey? get currentActivePrayer {
     final nowMins = now.hour * 60 + now.minute;
     PrayerKey? active;
     for (final key in PrayerKey.values) {
       final mins = PrayerCalculator.hhmmToMinutes(prayerTimes[key] ?? '00:00');
-      if (nowMins >= mins) {
-        active = key;
-      }
+      if (nowMins >= mins) active = key;
     }
     return active;
   }
 
-  ({PrayerKey key, String time, Duration remaining}) get nextPrayerInfo {
+  ({PrayerKey key, String time, Duration remaining, double progress}) get nextPrayerInfo {
     final nowSecs = now.hour * 3600 + now.minute * 60 + now.second;
+    var prevSecs = 0;
     for (final key in PrayerKey.values) {
       final timeStr = prayerTimes[key] ?? '00:00';
-      final mins = PrayerCalculator.hhmmToMinutes(timeStr);
-      final targetSecs = mins * 60;
+      final targetSecs = PrayerCalculator.hhmmToMinutes(timeStr) * 60;
       if (targetSecs > nowSecs) {
+        final span = (targetSecs - prevSecs).clamp(60, 86400);
+        final rem = targetSecs - nowSecs;
         return (
           key: key,
           time: timeStr,
-          remaining: Duration(seconds: targetSecs - nowSecs),
+          remaining: Duration(seconds: rem),
+          progress: (1.0 - rem / span).clamp(0.05, 1.0),
         );
       }
+      prevSecs = targetSecs;
     }
     final subuhTime = prayerTimes[PrayerKey.subuh] ?? '04:30';
-    final subuhSecs =
-        (PrayerCalculator.hhmmToMinutes(subuhTime) + 24 * 60) * 60;
+    final subuhSecs = (PrayerCalculator.hhmmToMinutes(subuhTime) + 24 * 60) * 60;
+    final rem = subuhSecs - nowSecs;
+    final span = (subuhSecs - prevSecs).clamp(60, 86400);
     return (
       key: PrayerKey.subuh,
       time: subuhTime,
-      remaining: Duration(seconds: subuhSecs - nowSecs),
+      remaining: Duration(seconds: rem),
+      progress: (1.0 - rem / span).clamp(0.05, 1.0),
     );
   }
 
-  /// True when the Prayer Lock Screen must lock the app until a prayer photo is attached.
   bool get shouldShowPrayerLock {
     if (forcePreviewLock) return true;
     if (!lockScreenEnabled) return false;
@@ -155,9 +189,7 @@ class SakinahState extends ChangeNotifier {
   int get istiqomahStreakDays {
     final countsByDate = <String, int>{};
     for (final log in _prayerLogs.values) {
-      if (log.isDone) {
-        countsByDate[log.date] = (countsByDate[log.date] ?? 0) + 1;
-      }
+      if (log.isDone) countsByDate[log.date] = (countsByDate[log.date] ?? 0) + 1;
     }
     var streak = 0;
     var cursor = DateTime(now.year, now.month, now.day);
@@ -212,6 +244,7 @@ class SakinahState extends ChangeNotifier {
 
   Future<void> _loadLocal() async {
     final prefs = await SharedPreferences.getInstance();
+    darkMode = prefs.getBool(_kDarkModeKey) ?? false;
     final savedCity = prefs.getString(_kCityKey);
     if (savedCity != null) {
       city = indonesianCities.firstWhere(
@@ -220,15 +253,20 @@ class SakinahState extends ChangeNotifier {
       );
     }
     lockScreenEnabled = prefs.getBool(_kLockEnabledKey) ?? true;
+    alarmEnabled = prefs.getBool(_kAlarmEnabledKey) ?? true;
+    selectedAdzanSound =
+        prefs.getString(_kAdzanSoundKey) ?? adzanSoundPresets.first['id']!;
     reminderMinutesBefore = prefs.getInt(_kReminderMinsKey) ?? 10;
     tasbihCount = prefs.getInt(_kTasbihCountKey) ?? 0;
     tasbihPresetId = prefs.getString(_kTasbihPresetKey) ?? dzikirPresets.first.id;
+    sunnahDoneIds
+      ..clear()
+      ..addAll(prefs.getStringList(_kSunnahKey) ?? const []);
 
     final logsRaw = prefs.getString(_kLogsKey);
     if (logsRaw != null && logsRaw.isNotEmpty) {
       try {
-        final decoded = jsonDecode(logsRaw) as List<dynamic>;
-        for (final item in decoded) {
+        for (final item in jsonDecode(logsRaw) as List<dynamic>) {
           final log = PrayerLog.fromJson(item as Map<String, dynamic>);
           _prayerLogs[log.localKey()] = log;
         }
@@ -238,8 +276,7 @@ class SakinahState extends ChangeNotifier {
     final favsRaw = prefs.getString(_kFavsKey);
     if (favsRaw != null && favsRaw.isNotEmpty) {
       try {
-        final decoded = jsonDecode(favsRaw) as List<dynamic>;
-        for (final item in decoded) {
+        for (final item in jsonDecode(favsRaw) as List<dynamic>) {
           final q = QuranQuote.fromJson(item as Map<String, dynamic>);
           _favoriteQuotes[q.id] = q;
         }
@@ -259,11 +296,15 @@ class SakinahState extends ChangeNotifier {
 
   Future<void> _persistLocal() async {
     final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDarkModeKey, darkMode);
     await prefs.setString(_kCityKey, city.name);
     await prefs.setBool(_kLockEnabledKey, lockScreenEnabled);
+    await prefs.setBool(_kAlarmEnabledKey, alarmEnabled);
+    await prefs.setString(_kAdzanSoundKey, selectedAdzanSound);
     await prefs.setInt(_kReminderMinsKey, reminderMinutesBefore);
     await prefs.setInt(_kTasbihCountKey, tasbihCount);
     await prefs.setString(_kTasbihPresetKey, tasbihPresetId);
+    await prefs.setStringList(_kSunnahKey, sunnahDoneIds.toList());
     await prefs.setString(
       _kLogsKey,
       jsonEncode(_prayerLogs.values.map((e) => e.toJson()).toList()),
@@ -279,9 +320,19 @@ class SakinahState extends ChangeNotifier {
     }
   }
 
+  Future<void> toggleDarkMode() async {
+    darkMode = !darkMode;
+    notifyListeners();
+    await _persistLocal();
+  }
+
   Future<void> refreshPrayerTimes() async {
     final result = await PrayerCalculator.fetchForCity(now, city);
     prayerTimes = result.times;
+    imsakTime = result.imsak;
+    terbitTime = result.terbit;
+    dhuhaTime = result.dhuha;
+    tahajudTime = result.tahajud;
     prayerSource = result.source;
     hijriDate = result.hijriDate;
     notifyListeners();
@@ -289,20 +340,100 @@ class SakinahState extends ChangeNotifier {
   }
 
   Future<bool> scheduleLocalNotifications() async {
-    final items = PrayerKey.values.map((key) {
+    if (!alarmEnabled) {
+      return NativeBridge.schedulePrayerNotifications(const []);
+    }
+    final items = <Map<String, dynamic>>[];
+    for (final key in PrayerKey.values) {
+      if (!(alarmEnabledMap[key] ?? true)) continue;
       final hhmm = prayerTimes[key] ?? '05:00';
-      final parts = hhmm.split(':');
-      return {
+      final minsTotal = PrayerCalculator.hhmmToMinutes(hhmm);
+      final hour = (minsTotal ~/ 60) % 24;
+      final minute = minsTotal % 60;
+
+      // Exact prayer alarm
+      items.add({
         'id': key.index + 101,
         'key': key.id,
-        'title': 'Waktunya Sholat ${key.label}',
+        'title': 'Alarm Sholat ${key.label} (${city.name})',
         'body':
-            'Waktu ${key.label} (${city.name}) telah tiba. Tunaikan sholat dan lampirkan foto bukti sholat di Sakinah.',
-        'hour': int.tryParse(parts[0]) ?? 5,
-        'minute': int.tryParse(parts[1]) ?? 0,
-      };
-    }).toList();
+            'Waktu ${key.label} telah masuk pukul $hhmm. Tunaikan sholat dan lampirkan foto bukti sholat di Sakinah.',
+        'hour': hour,
+        'minute': minute,
+      });
+
+      // Optional Pre-Adzan reminder
+      if (reminderMinutesBefore > 0) {
+        final preMins = (minsTotal - reminderMinutesBefore + 1440) % 1440;
+        items.add({
+          'id': key.index + 201,
+          'key': '${key.id}_pre',
+          'title': '$reminderMinutesBefore menit lagi Sholat ${key.label}',
+          'body': 'Bersiap wudhu untuk Sholat ${key.label} pukul $hhmm.',
+          'hour': (preMins ~/ 60) % 24,
+          'minute': preMins % 60,
+        });
+      }
+    }
     return NativeBridge.schedulePrayerNotifications(items);
+  }
+
+  Future<void> setAlarmEnabled(bool val) async {
+    alarmEnabled = val;
+    notifyListeners();
+    await _persistLocal();
+    await scheduleLocalNotifications();
+  }
+
+  Future<void> setReminderMinutesBefore(int mins) async {
+    reminderMinutesBefore = mins.clamp(0, 60);
+    notifyListeners();
+    await _persistLocal();
+    await scheduleLocalNotifications();
+    await _syncSettingsIfSignedIn();
+  }
+
+  Future<void> setAdzanSound(String id) async {
+    selectedAdzanSound = id;
+    notifyListeners();
+    await _persistLocal();
+  }
+
+  Future<void> togglePrayerAlarm(PrayerKey key, bool enabled) async {
+    alarmEnabledMap[key] = enabled;
+    notifyListeners();
+    await scheduleLocalNotifications();
+  }
+
+  void setWallpaperTheme(String themeId) {
+    wallpaperThemeId = themeId;
+    notifyListeners();
+  }
+
+  void setWallpaperQuote(String quoteId) {
+    wallpaperQuoteId = quoteId;
+    notifyListeners();
+  }
+
+  void updateWallpaperOptions({
+    bool? showSchedule,
+    bool? showDate,
+    bool? showArabic,
+  }) {
+    if (showSchedule != null) wpShowSchedule = showSchedule;
+    if (showDate != null) wpShowDate = showDate;
+    if (showArabic != null) wpShowArabic = showArabic;
+    notifyListeners();
+  }
+
+  Future<void> toggleSunnahHabit(String id) async {
+    if (sunnahDoneIds.contains(id)) {
+      sunnahDoneIds.remove(id);
+    } else {
+      sunnahDoneIds.add(id);
+    }
+    notifyListeners();
+    await _persistLocal();
   }
 
   Future<void> selectCity(CityInfo newCity) async {
@@ -427,9 +558,7 @@ class SakinahState extends ChangeNotifier {
     tasbihCount++;
     notifyListeners();
     await _persistLocal();
-    if (tasbihCount % 5 == 0) {
-      await _syncSettingsIfSignedIn();
-    }
+    if (tasbihCount % 5 == 0) await _syncSettingsIfSignedIn();
   }
 
   Future<void> resetTasbih() async {
@@ -451,9 +580,7 @@ class SakinahState extends ChangeNotifier {
     notifyListeners();
     try {
       final session = await _syncService.signInWithGoogle();
-      if (session == null) {
-        return 'Login Google dibatalkan.';
-      }
+      if (session == null) return 'Login Google dibatalkan.';
       userSession = session;
       await _persistLocal();
       await syncFromCloud();
@@ -496,6 +623,9 @@ class SakinahState extends ChangeNotifier {
         if (s['lockScreenEnabled'] is bool) {
           lockScreenEnabled = s['lockScreenEnabled'] as bool;
         }
+        if (s['reminderMinutesBefore'] is int) {
+          reminderMinutesBefore = s['reminderMinutesBefore'] as int;
+        }
         if (s['tasbihCount'] is int) {
           tasbihCount = s['tasbihCount'] as int;
         }
@@ -505,7 +635,6 @@ class SakinahState extends ChangeNotifier {
       }
       await _persistLocal();
     } catch (_) {
-      // Keep local data intact if offline.
     } finally {
       isSyncing = false;
       notifyListeners();

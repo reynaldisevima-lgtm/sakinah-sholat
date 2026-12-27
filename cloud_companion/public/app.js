@@ -18,18 +18,25 @@ import {
 } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
 
 import {
+  ADZAN_SOUNDS,
+  ASMAUL_HUSNA,
+  DAILY_DOA,
   DZIKIR_PRESETS,
+  FEATURED_SURAHS,
   INDONESIAN_CITIES,
+  MAHFUDZOT_QUOTES,
   MOODS,
   PRAYERS,
   QURAN_QUOTES,
+  SUNNAH_HABITS,
+  WALLPAPER_THEMES,
+  calculateDistanceToKabahKm,
   calculateQiblaBearing,
   fetchPrayerTimes,
   getLocalDateKey,
   hhmmToMinutes,
 } from './quran-data.js';
 
-// Normalize 127.0.0.1 to localhost before Firebase Auth sign-in
 const standaloneUrl = new URL(window.location.href);
 if (standaloneUrl.hostname === '127.0.0.1') {
   standaloneUrl.hostname = 'localhost';
@@ -74,32 +81,51 @@ function handleFirestoreError(error, operationType, path) {
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Application state
 const state = {
   user: null,
-  activeTab: 'jadwal',
+  activeTab: 'beranda',
+  darkMode: false,
   city: INDONESIAN_CITIES[0],
   prayerSource: 'Kemenag RI',
   hijriDate: '',
   prayerTimes: {
-    subuh: '04:22',
-    dzuhur: '11:57',
-    ashar: '15:23',
-    maghrib: '18:10',
-    isya: '19:26',
+    imsak: '04:04',
+    subuh: '04:14',
+    terbit: '05:36',
+    dhuha: '06:01',
+    dzuhur: '11:54',
+    ashar: '15:21',
+    maghrib: '18:08',
+    isya: '19:24',
+    tahajud: '02:30',
   },
   lockScreenEnabled: true,
+  alarmEnabled: true,
   reminderMinutesBefore: 10,
+  selectedAdzanSound: ADZAN_SOUNDS[0].id,
+  alarmEnabledMap: { subuh: true, dzuhur: true, ashar: true, maghrib: true, isya: true },
   snoozeUntilMs: 0,
   forcePreviewLock: false,
+  inspTab: 'ayat',
+  inspIdx: 0,
   selectedMood: 'semua',
   currentQuoteIndex: new Date().getDate() % QURAN_QUOTES.length,
+  selectedSurahNum: 1,
+  tilawahSeconds: 0,
+  tilawahRunning: false,
+  sunnahDone: new Set(),
+  wallpaperThemeId: WALLPAPER_THEMES[0].id,
+  wallpaperQuoteId: QURAN_QUOTES[0].id,
+  wpShowSchedule: true,
+  wpShowDate: true,
+  wpShowArabic: true,
   tasbihPreset: DZIKIR_PRESETS[0].id,
   tasbihCount: 0,
   tasbihTarget: 33,
   compassHeading: 0,
-  prayerLogs: new Map(), // docId -> PrayerLog
-  favoriteQuotes: new Map(), // quoteId -> FavoriteQuote
+  zakatMode: 'penghasilan',
+  prayerLogs: new Map(),
+  favoriteQuotes: new Map(),
   pendingLockPhotoDataUrl: '',
   manualUploadPrayerKey: null,
   notifiedKeys: new Set(),
@@ -108,8 +134,6 @@ const state = {
 let unsubLogs = null;
 let unsubFavs = null;
 let unsubSettings = null;
-
-// DOM helpers
 const $ = (id) => document.getElementById(id);
 
 function showBanner(msg, isError = false, openInBrowserLink = false) {
@@ -135,6 +159,42 @@ function hideBanner() {
   $('statusBanner').classList.add('hidden');
 }
 
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  document.querySelectorAll('.dock-btn').forEach((b) =>
+    b.classList.toggle('active', b.dataset.tab === tabName),
+  );
+  document.querySelectorAll('.tab-panel').forEach((p) =>
+    p.classList.toggle('hidden', p.id !== `tab-${tabName}`),
+  );
+  if (tabName === 'wallpaper') renderWallpaperCanvas();
+}
+
+function playAlarmChime(soundId = state.selectedAdzanSound) {
+  try {
+    const preset = ADZAN_SOUNDS.find((s) => s.id === soundId) || ADZAN_SOUNDS[0];
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    preset.freqs.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.28;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.46);
+    });
+  } catch {
+    // Ignore autoplay restriction errors
+  }
+}
+
 async function ensureSignedIn() {
   if (auth.currentUser) return auth.currentUser;
   if (window.self !== window.top) {
@@ -145,8 +205,7 @@ async function ensureSignedIn() {
     );
   }
   try {
-    const provider = new GoogleAuthProvider();
-    const res = await signInWithPopup(auth, provider);
+    const res = await signInWithPopup(auth, new GoogleAuthProvider());
     hideBanner();
     return res.user;
   } catch (err) {
@@ -157,11 +216,7 @@ async function ensureSignedIn() {
       code === 'auth/cancelled-popup-request' ||
       code === 'auth/unauthorized-domain'
     ) {
-      showBanner(
-        'Popup masuk Google diblokir atau ditutup. Silakan buka di browser penuh untuk masuk.',
-        true,
-        true,
-      );
+      showBanner('Popup masuk Google diblokir atau ditutup. Buka di browser penuh untuk masuk.', true, true);
     } else {
       showBanner(`Gagal masuk dengan Google: ${err?.message || err}`, true);
     }
@@ -312,11 +367,9 @@ onAuthStateChanged(auth, (user) => {
     },
     (err) => handleFirestoreError(err, OperationType.GET, `userSettings/${user.uid}`),
   );
-
   renderAuth();
 });
 
-// Image compression to JPEG data URL (< ~120 KB)
 function compressImageFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -335,8 +388,7 @@ function compressImageFile(file) {
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, width, height);
+        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
         let quality = 0.68;
         let dataUrl = canvas.toDataURL('image/jpeg', quality);
         while (dataUrl.length > 180000 && quality > 0.25) {
@@ -364,14 +416,21 @@ function getCurrentAndNextPrayer() {
   const nowMins = now.getHours() * 60 + now.getMinutes();
   const nowSecs = nowMins * 60 + now.getSeconds();
   let current = null;
+  let prevMins = 0;
   let next = null;
 
   for (const p of PRAYERS) {
     const mins = hhmmToMinutes(state.prayerTimes[p.key]);
     if (nowMins >= mins) {
       current = p;
+      prevMins = mins;
     } else if (!next) {
-      next = { ...p, time: state.prayerTimes[p.key], diffSecs: mins * 60 - nowSecs };
+      next = {
+        ...p,
+        time: state.prayerTimes[p.key],
+        diffSecs: mins * 60 - nowSecs,
+        spanSecs: Math.max(60, (mins - prevMins) * 60),
+      };
     }
   }
   if (!next) {
@@ -380,6 +439,7 @@ function getCurrentAndNextPrayer() {
       ...PRAYERS[0],
       time: state.prayerTimes.subuh,
       diffSecs: subuhMins * 60 - nowSecs,
+      spanSecs: Math.max(60, (subuhMins - prevMins) * 60),
     };
   }
   return { current, next };
@@ -397,29 +457,45 @@ function checkLockScreenAndAlerts() {
   const { current, next } = getCurrentAndNextPrayer();
   $('nextPrayerLabel').textContent = `Menuju Sholat ${next.label} (${next.time})`;
   $('countdownDisplay').textContent = formatCountdown(next.diffSecs);
+  const pct = Math.max(4, Math.min(100, Math.round((1 - next.diffSecs / next.spanSecs) * 100)));
+  $('heroProgressBar').style.width = `${pct}%`;
 
-  // Browser notification when entering prayer time
-  if (
-    'Notification' in window &&
-    Notification.permission === 'granted' &&
-    current
-  ) {
-    const notifyId = `${getLocalDateKey()}_${current.key}`;
-    const log = getTodayLog(current.key);
-    if (!log && !state.notifiedKeys.has(notifyId)) {
-      const prayerMins = hhmmToMinutes(state.prayerTimes[current.key]);
-      const now = new Date();
-      const nowMins = now.getHours() * 60 + now.getMinutes();
-      if (nowMins - prayerMins >= 0 && nowMins - prayerMins <= 2) {
-        state.notifiedKeys.add(notifyId);
-        new Notification(`Waktu Sholat ${current.label} telah tiba`, {
-          body: 'Tunaikan sholat dan lampirkan foto bukti sholat di Sakinah untuk membuka layar kunci.',
-        });
+  // Pre-adzan & adzan browser alarm check
+  if (state.alarmEnabled) {
+    const now = new Date();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const dateKey = getLocalDateKey();
+
+    for (const p of PRAYERS) {
+      if (!state.alarmEnabledMap[p.key]) continue;
+      const pMins = hhmmToMinutes(state.prayerTimes[p.key]);
+      if (state.reminderMinutesBefore > 0 && nowMins === pMins - state.reminderMinutesBefore) {
+        const preKey = `pre_${dateKey}_${p.key}`;
+        if (!state.notifiedKeys.has(preKey)) {
+          state.notifiedKeys.add(preKey);
+          playAlarmChime();
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification(`${state.reminderMinutesBefore} menit lagi waktu ${p.label}`, {
+              body: `Bersiap wudhu untuk Sholat ${p.label} pukul ${state.prayerTimes[p.key]}.`,
+            });
+          }
+        }
+      }
+      if (nowMins === pMins) {
+        const exactKey = `exact_${dateKey}_${p.key}`;
+        if (!state.notifiedKeys.has(exactKey)) {
+          state.notifiedKeys.add(exactKey);
+          playAlarmChime();
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification(`Waktunya Sholat ${p.label} (${state.city.name})`, {
+              body: 'Tunaikan sholat dan lampirkan foto bukti sholat untuk membuka layar kunci.',
+            });
+          }
+        }
       }
     }
   }
 
-  // Lock screen check: active prayer entered, lock enabled, not logged yet, not snoozed
   const activePrayer = current || PRAYERS[0];
   const activeLog = current ? getTodayLog(current.key) : null;
   const shouldLock =
@@ -432,7 +508,7 @@ function checkLockScreenAndAlerts() {
   const overlay = $('prayerLockOverlay');
   if (shouldLock) {
     $('lockPrayerTitle').textContent = `Waktunya Sholat ${activePrayer.label}`;
-    $('lockPrayerSub').textContent = `Waktu ${activePrayer.label} masuk pukul ${state.prayerTimes[activePrayer.key]} (${state.city.name}). Lampirkan foto bukti sholat (sajadah/mukena/masjid) untuk membuka layar.`;
+    $('lockPrayerSub').textContent = `Waktu ${activePrayer.label} masuk pukul ${state.prayerTimes[activePrayer.key]} (${state.city.name}). Lampirkan foto bukti sholat untuk membuka layar.`;
     const sholatQuotes = QURAN_QUOTES.filter((q) => q.mood === 'sholat');
     const q = sholatQuotes[PRAYERS.findIndex((p) => p.key === activePrayer.key) % sholatQuotes.length];
     $('lockQuoteArabic').textContent = q.arabic;
@@ -455,11 +531,24 @@ function renderAuth() {
   }
 }
 
-function renderSchedule() {
+function renderBeranda() {
   const { current } = getCurrentAndNextPrayer();
   $('citySelect').value = state.city.name;
   $('heroMeta').textContent = `${state.city.name} • ${state.hijriDate || new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} • ${state.prayerSource}`;
   $('lockToggle').checked = state.lockScreenEnabled;
+
+  const strip = $('subTimesStrip');
+  strip.innerHTML = '';
+  [
+    `Imsak ${state.prayerTimes.imsak}`,
+    `Terbit ${state.prayerTimes.terbit}`,
+    `Dhuha ${state.prayerTimes.dhuha}`,
+    `Tahajud ${state.prayerTimes.tahajud}`,
+  ].forEach((txt) => {
+    const sp = document.createElement('span');
+    sp.textContent = txt;
+    strip.appendChild(sp);
+  });
 
   const list = $('prayerList');
   list.innerHTML = '';
@@ -471,26 +560,40 @@ function renderSchedule() {
     row.className = `prayer-row${isDone ? ' done' : isCurrent ? ' active-now' : ''}`;
 
     const left = document.createElement('div');
-    left.innerHTML = `<div class="prayer-name">${p.label} <span class="arabic" style="font-size:1rem;color:var(--muted);margin-left:6px;">${p.arabic}</span></div>
-      <div style="font-size:0.78rem;color:var(--muted);margin-top:2px;">${
-        log?.status === 'completed'
-          ? 'Tercatat dengan bukti foto'
-          : log?.status === 'udzur'
-          ? 'Dicatat udzur syar\'i'
-          : isCurrent
-          ? 'Waktu aktif saat ini'
-          : 'Belum ditunaikan'
-      }</div>`;
+    const titleDiv = document.createElement('div');
+    titleDiv.className = 'prayer-name';
+    titleDiv.textContent = `${p.label} `;
+    const arSpan = document.createElement('span');
+    arSpan.className = 'arabic';
+    arSpan.style.fontSize = '0.96rem';
+    arSpan.style.color = 'var(--muted)';
+    arSpan.textContent = p.arabic;
+    titleDiv.appendChild(arSpan);
+
+    const subDiv = document.createElement('div');
+    subDiv.style.fontSize = '0.76rem';
+    subDiv.style.color = 'var(--muted)';
+    subDiv.textContent =
+      log?.status === 'completed'
+        ? 'Tercatat dengan bukti foto'
+        : log?.status === 'udzur'
+        ? 'Dicatat udzur syar\'i'
+        : isCurrent
+        ? 'Waktu aktif saat ini'
+        : 'Belum ditunaikan';
+
+    left.appendChild(titleDiv);
+    left.appendChild(subDiv);
 
     const right = document.createElement('div');
     right.style.display = 'flex';
     right.style.alignItems = 'center';
-    right.style.gap = '10px';
+    right.style.gap = '9px';
 
-    if (log?.photoDataUrl) {
+    if (log?.photoDataUrl && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(log.photoDataUrl)) {
       const img = document.createElement('img');
       img.src = log.photoDataUrl;
-      img.alt = `Bukti sholat ${p.label}`;
+      img.alt = `Bukti ${p.label}`;
       img.className = 'proof-thumb';
       right.appendChild(img);
     }
@@ -500,17 +603,247 @@ function renderSchedule() {
     timeEl.textContent = state.prayerTimes[p.key];
     right.appendChild(timeEl);
 
-    const actionBtn = document.createElement('button');
-    actionBtn.className = isDone ? 'btn btn-outline' : 'btn btn-primary';
-    actionBtn.style.padding = '7px 12px';
-    actionBtn.style.fontSize = '0.78rem';
-    actionBtn.textContent = isDone ? 'Ubah Foto' : 'Foto Sholat';
-    actionBtn.addEventListener('click', () => openPhotoModal(p.key));
-    right.appendChild(actionBtn);
+    const btn = document.createElement('button');
+    btn.className = isDone ? 'btn btn-outline' : 'btn btn-primary';
+    btn.style.padding = '6px 11px';
+    btn.style.fontSize = '0.76rem';
+    btn.textContent = isDone ? 'Ubah' : 'Foto Sholat';
+    btn.addEventListener('click', () => openPhotoModal(p.key));
+    right.appendChild(btn);
 
     row.appendChild(left);
     row.appendChild(right);
     list.appendChild(row);
+  }
+
+  // Inspirasi Harian (Ayat / Doa / Kata)
+  document.querySelectorAll('[data-insp]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.insp === state.inspTab),
+  );
+  if (state.inspTab === 'ayat') {
+    const q = QURAN_QUOTES[(new Date().getDate() + state.inspIdx) % QURAN_QUOTES.length];
+    $('homeInspArabic').textContent = q.arabic;
+    $('homeInspLatin').textContent = q.latin;
+    $('homeInspId').textContent = `"${q.translation}"`;
+    $('homeInspRef').textContent = `QS. ${q.surah}: ${q.ayahNumber}`;
+  } else if (state.inspTab === 'doa') {
+    const d = DAILY_DOA[state.inspIdx % DAILY_DOA.length];
+    $('homeInspArabic').textContent = d.arabic;
+    $('homeInspLatin').textContent = d.latin;
+    $('homeInspId').textContent = `"${d.translation}"`;
+    $('homeInspRef').textContent = `${d.title} • ${d.category}`;
+  } else {
+    const m = MAHFUDZOT_QUOTES[state.inspIdx % MAHFUDZOT_QUOTES.length];
+    $('homeInspArabic').textContent = m.arabic;
+    $('homeInspLatin').textContent = m.latin;
+    $('homeInspId').textContent = `"${m.translation}"`;
+    $('homeInspRef').textContent = m.author;
+  }
+}
+
+function renderWallpaperControls() {
+  const chips = $('wallpaperThemeChips');
+  chips.innerHTML = '';
+  for (const t of WALLPAPER_THEMES) {
+    const btn = document.createElement('button');
+    btn.className = `chip${state.wallpaperThemeId === t.id ? ' active' : ''}`;
+    btn.textContent = t.name;
+    btn.addEventListener('click', () => {
+      state.wallpaperThemeId = t.id;
+      renderWallpaperControls();
+      renderWallpaperCanvas();
+    });
+    chips.appendChild(btn);
+  }
+
+  const sel = $('wallpaperQuoteSelect');
+  if (sel.options.length === 0) {
+    for (const q of QURAN_QUOTES) {
+      const opt = document.createElement('option');
+      opt.value = q.id;
+      opt.textContent = `QS. ${q.surah}: ${q.ayahNumber} (${q.mood})`;
+      sel.appendChild(opt);
+    }
+  }
+  sel.value = state.wallpaperQuoteId;
+  $('wpShowSchedule').checked = state.wpShowSchedule;
+  $('wpShowDate').checked = state.wpShowDate;
+  $('wpShowArabic').checked = state.wpShowArabic;
+}
+
+function wrapCanvasText(ctx, text, x, y, maxWidth, lineHeight, maxLines = 8) {
+  const words = text.split(' ');
+  let line = '';
+  let cy = y;
+  let count = 0;
+  for (const w of words) {
+    const test = line ? `${line} ${w}` : w;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      ctx.fillText(line, x, cy);
+      line = w;
+      cy += lineHeight;
+      count += 1;
+      if (count >= maxLines - 1) break;
+    } else {
+      line = test;
+    }
+  }
+  if (line) ctx.fillText(line, x, cy);
+  return cy + lineHeight;
+}
+
+function renderWallpaperCanvas() {
+  const canvas = $('wallpaperCanvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+  const theme = WALLPAPER_THEMES.find((t) => t.id === state.wallpaperThemeId) || WALLPAPER_THEMES[0];
+  const quote = QURAN_QUOTES.find((q) => q.id === state.wallpaperQuoteId) || QURAN_QUOTES[0];
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, theme.bgTop);
+  grad.addColorStop(1, theme.bgBottom);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle mosque arch ornament
+  ctx.strokeStyle = theme.accent;
+  ctx.globalAlpha = 0.25;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(56, 56, W - 112, H - 112, 64);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+
+  // Lock screen safe top spacing (leave space for OS clock)
+  ctx.textAlign = 'center';
+  if (state.wpShowDate) {
+    ctx.fillStyle = theme.accent;
+    ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      `☪ SAKINAH • ${state.city.name.toUpperCase()}`,
+      W / 2,
+      460,
+    );
+    ctx.fillStyle = theme.subtext;
+    ctx.font = '600 28px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      state.hijriDate || new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
+      W / 2,
+      512,
+    );
+  }
+
+  // Quote panel
+  ctx.fillStyle = theme.cardBg;
+  ctx.beginPath();
+  ctx.roundRect(84, 620, W - 168, 860, 44);
+  ctx.fill();
+
+  let cursorY = 760;
+  if (state.wpShowArabic) {
+    ctx.fillStyle = theme.text;
+    ctx.font = '62px "Amiri", serif';
+    cursorY = wrapCanvasText(ctx, quote.arabic, W / 2, cursorY, W - 250, 102, 4) + 34;
+  }
+
+  ctx.fillStyle = theme.subtext;
+  ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
+  cursorY = wrapCanvasText(ctx, `"${quote.translation}"`, W / 2, cursorY, W - 260, 56, 5) + 26;
+
+  ctx.fillStyle = theme.accent;
+  ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(`— QS. ${quote.surah}: ${quote.ayahNumber} —`, W / 2, Math.min(cursorY, 1410));
+
+  // Prayer Schedule Strip at bottom
+  if (state.wpShowSchedule) {
+    ctx.fillStyle = theme.cardBg;
+    ctx.beginPath();
+    ctx.roundRect(84, 1580, W - 168, 450, 40);
+    ctx.fill();
+
+    ctx.fillStyle = theme.accent;
+    ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('JADWAL SHOLAT HARI INI', W / 2, 1656);
+
+    const colW = (W - 220) / 5;
+    PRAYERS.forEach((p, i) => {
+      const cx = 110 + colW * i + colW / 2;
+      ctx.fillStyle = theme.subtext;
+      ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(p.label, cx, 1760);
+
+      ctx.fillStyle = theme.text;
+      ctx.font = '800 40px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(state.prayerTimes[p.key], cx, 1835);
+    });
+
+    ctx.fillStyle = theme.subtext;
+    ctx.font = '600 26px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(
+      `Imsak ${state.prayerTimes.imsak}  •  Terbit ${state.prayerTimes.terbit}  •  Dhuha ${state.prayerTimes.dhuha}`,
+      W / 2,
+      1955,
+    );
+  }
+}
+
+function renderAlarmTab() {
+  $('alarmMasterToggle').checked = state.alarmEnabled;
+
+  const preChips = $('preAdzanChips');
+  preChips.innerHTML = '';
+  [0, 5, 10, 15, 20, 30].forEach((mins) => {
+    const btn = document.createElement('button');
+    btn.className = `chip${state.reminderMinutesBefore === mins ? ' active' : ''}`;
+    btn.textContent = mins === 0 ? 'Tepat Waktu' : `${mins} menit sebelum`;
+    btn.addEventListener('click', () => {
+      state.reminderMinutesBefore = mins;
+      renderAlarmTab();
+    });
+    preChips.appendChild(btn);
+  });
+
+  const sel = $('adzanSoundSelect');
+  if (sel.options.length === 0) {
+    for (const s of ADZAN_SOUNDS) {
+      const opt = document.createElement('option');
+      opt.value = s.id;
+      opt.textContent = s.label;
+      sel.appendChild(opt);
+    }
+  }
+  sel.value = state.selectedAdzanSound;
+
+  const list = $('alarmPrayerToggles');
+  list.innerHTML = '';
+  for (const p of PRAYERS) {
+    const label = document.createElement('label');
+    label.className = 'prayer-row';
+    label.style.cursor = 'pointer';
+
+    const left = document.createElement('div');
+    const nm = document.createElement('div');
+    nm.className = 'prayer-name';
+    nm.textContent = `Alarm Sholat ${p.label}`;
+    const tm = document.createElement('div');
+    tm.style.fontSize = '0.8rem';
+    tm.style.color = 'var(--muted)';
+    tm.textContent = `Pukul ${state.prayerTimes[p.key]} (${state.city.name})`;
+    left.appendChild(nm);
+    left.appendChild(tm);
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = Boolean(state.alarmEnabledMap[p.key]);
+    cb.addEventListener('change', () => {
+      state.alarmEnabledMap[p.key] = cb.checked;
+    });
+
+    label.appendChild(left);
+    label.appendChild(cb);
+    list.appendChild(label);
   }
 }
 
@@ -540,24 +873,19 @@ function renderQuotes() {
   $('quoteLatin').textContent = quote.latin;
   $('quoteTranslation').textContent = `"${quote.translation}"`;
   $('quoteRef').textContent = `QS. ${quote.surah}: ${quote.ayahNumber}`;
-  const isFav = state.favoriteQuotes.has(quote.id);
-  $('favQuoteBtn').textContent = isFav ? '★ Tersimpan di Favorit' : '☆ Simpan Favorit';
+  $('favQuoteBtn').textContent = state.favoriteQuotes.has(quote.id) ? '★ Tersimpan' : '☆ Favorit';
 
-  // Daily spotlight quote on Jadwal tab
-  const daily = QURAN_QUOTES[new Date().getDate() % QURAN_QUOTES.length];
-  $('homeQuoteArabic').textContent = daily.arabic;
-  $('homeQuoteId').textContent = `"${daily.translation}"`;
-  $('homeQuoteRef').textContent = `QS. ${daily.surah}: ${daily.ayahNumber}`;
-
-  // Favorites list
   const favList = $('favoritesList');
   favList.innerHTML = '';
   if (state.favoriteQuotes.size === 0) {
-    favList.innerHTML = `<p style="color:var(--muted);font-size:0.88rem;margin:0;">${
-      state.user
-        ? 'Belum ada ayat favorit. Klik "Simpan Favorit" pada ayat yang menyentuh hatimu.'
-        : 'Masuk dengan Google saat menyimpan ayat favorit agar tersinkron di semua perangkat.'
-    }</p>`;
+    const p = document.createElement('p');
+    p.style.color = 'var(--muted)';
+    p.style.fontSize = '0.85rem';
+    p.style.margin = '0';
+    p.textContent = state.user
+      ? 'Belum ada ayat favorit.'
+      : 'Masuk dengan Google saat menyimpan ayat favorit agar tersinkron di semua perangkat.';
+    favList.appendChild(p);
   } else {
     for (const fq of state.favoriteQuotes.values()) {
       const item = document.createElement('div');
@@ -565,17 +893,15 @@ function renderQuotes() {
       item.style.flexDirection = 'column';
       item.style.alignItems = 'stretch';
 
-      const arEl = document.createElement('div');
-      arEl.className = 'arabic';
-      arEl.style.fontSize = '1.3rem';
-      arEl.style.textAlign = 'right';
-      arEl.style.color = 'var(--emerald-deep)';
-      arEl.textContent = fq.arabic;
+      const ar = document.createElement('div');
+      ar.className = 'arabic';
+      ar.style.fontSize = '1.25rem';
+      ar.style.textAlign = 'right';
+      ar.textContent = fq.arabic;
 
-      const trEl = document.createElement('div');
-      trEl.style.fontSize = '0.88rem';
-      trEl.style.lineHeight = '1.5';
-      trEl.textContent = `"${fq.translation}"`;
+      const tr = document.createElement('div');
+      tr.style.fontSize = '0.86rem';
+      tr.textContent = `"${fq.translation}"`;
 
       const foot = document.createElement('div');
       foot.style.display = 'flex';
@@ -583,30 +909,67 @@ function renderQuotes() {
       foot.style.alignItems = 'center';
       foot.style.marginTop = '6px';
 
-      const refSpan = document.createElement('span');
-      refSpan.className = 'quote-ref';
-      refSpan.textContent = `QS. ${fq.surah}: ${fq.ayahNumber}`;
+      const ref = document.createElement('span');
+      ref.className = 'quote-ref';
+      ref.textContent = `QS. ${fq.surah}: ${fq.ayahNumber}`;
 
-      const delBtn = document.createElement('button');
-      delBtn.className = 'btn btn-danger';
-      delBtn.style.padding = '5px 10px';
-      delBtn.style.fontSize = '0.75rem';
-      delBtn.textContent = 'Hapus';
-      delBtn.addEventListener('click', () =>
-        toggleFavoriteQuote({ ...fq, id: fq.quoteId }),
-      );
+      const del = document.createElement('button');
+      del.className = 'btn btn-danger';
+      del.style.padding = '5px 10px';
+      del.style.fontSize = '0.75rem';
+      del.textContent = 'Hapus';
+      del.addEventListener('click', () => toggleFavoriteQuote({ ...fq, id: fq.quoteId }));
 
-      foot.appendChild(refSpan);
-      foot.appendChild(delBtn);
-      item.appendChild(arEl);
-      item.appendChild(trEl);
+      foot.appendChild(ref);
+      foot.appendChild(del);
+      item.appendChild(ar);
+      item.appendChild(tr);
       item.appendChild(foot);
       favList.appendChild(item);
     }
   }
+
+  // Surah reader
+  const sChips = $('surahChips');
+  sChips.innerHTML = '';
+  for (const s of FEATURED_SURAHS) {
+    const b = document.createElement('button');
+    b.className = `chip${state.selectedSurahNum === s.number ? ' active' : ''}`;
+    b.textContent = `${s.number}. ${s.name}`;
+    b.addEventListener('click', () => {
+      state.selectedSurahNum = s.number;
+      renderQuotes();
+    });
+    sChips.appendChild(b);
+  }
+  const activeSurah = FEATURED_SURAHS.find((s) => s.number === state.selectedSurahNum) || FEATURED_SURAHS[0];
+  const sList = $('surahReaderList');
+  sList.innerHTML = '';
+  for (const ay of activeSurah.ayahs) {
+    const row = document.createElement('div');
+    row.className = 'prayer-row';
+    row.style.flexDirection = 'column';
+    row.style.alignItems = 'stretch';
+
+    const ar = document.createElement('div');
+    ar.className = 'arabic';
+    ar.style.fontSize = '1.45rem';
+    ar.style.textAlign = 'right';
+    ar.style.color = 'var(--emerald-deep)';
+    ar.textContent = `${ay.ar} ﴿${ay.n}﴾`;
+
+    const tr = document.createElement('div');
+    tr.style.fontSize = '0.86rem';
+    tr.style.color = 'var(--muted)';
+    tr.textContent = `${ay.n}. ${ay.id}`;
+
+    row.appendChild(ar);
+    row.appendChild(tr);
+    sList.appendChild(row);
+  }
 }
 
-function renderTracker() {
+function renderIbadah() {
   const todayKey = getLocalDateKey();
   let todayDone = 0;
   let totalWithPhoto = 0;
@@ -620,7 +983,6 @@ function renderTracker() {
     if (log.status === 'completed' && log.photoDataUrl) totalWithPhoto += 1;
   }
 
-  // Compute streak
   let streak = 0;
   const cursor = new Date();
   for (let i = 0; i < 365; i += 1) {
@@ -636,43 +998,39 @@ function renderTracker() {
   }
 
   $('statToday').textContent = `${todayDone}/5`;
-  $('statStreak').textContent = `${streak} hari`;
+  $('statStreak').textContent = `${streak} hr`;
   $('statPhotos').textContent = String(totalWithPhoto);
 
-  // 7-day bars
   const bars = $('weekBars');
   bars.innerHTML = '';
   const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
   for (let offset = 6; offset >= 0; offset -= 1) {
     const dt = new Date();
     dt.setDate(dt.getDate() - offset);
-    const key = getLocalDateKey(dt);
-    const cnt = Math.min(5, byDate.get(key) || 0);
+    const cnt = Math.min(5, byDate.get(getLocalDateKey(dt)) || 0);
     const col = document.createElement('div');
     col.className = 'bar-col';
 
-    const cntDiv = document.createElement('div');
-    cntDiv.style.fontSize = '0.72rem';
-    cntDiv.style.fontWeight = '700';
-    cntDiv.style.color = 'var(--emerald-deep)';
-    cntDiv.textContent = String(cnt);
+    const cEl = document.createElement('div');
+    cEl.style.fontSize = '0.72rem';
+    cEl.style.fontWeight = '700';
+    cEl.textContent = String(cnt);
 
     const fill = document.createElement('div');
     fill.className = 'bar-fill';
-    fill.style.height = `${Math.max(8, (cnt / 5) * 78)}px`;
+    fill.style.height = `${Math.max(8, (cnt / 5) * 76)}px`;
 
-    const lbl = document.createElement('div');
-    lbl.style.fontSize = '0.74rem';
-    lbl.style.color = 'var(--muted)';
-    lbl.textContent = dayNames[dt.getDay()];
+    const lEl = document.createElement('div');
+    lEl.style.fontSize = '0.72rem';
+    lEl.style.color = 'var(--muted)';
+    lEl.textContent = dayNames[dt.getDay()];
 
-    col.appendChild(cntDiv);
+    col.appendChild(cEl);
     col.appendChild(fill);
-    col.appendChild(lbl);
+    col.appendChild(lEl);
     bars.appendChild(col);
   }
 
-  // Recent photo gallery
   const gallery = $('photoGallery');
   gallery.innerHTML = '';
   const photoLogs = [...state.prayerLogs.values()]
@@ -680,45 +1038,140 @@ function renderTracker() {
     .sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''))
     .slice(0, 8);
   if (photoLogs.length === 0) {
-    const empty = document.createElement('p');
-    empty.style.color = 'var(--muted)';
-    empty.style.fontSize = '0.86rem';
-    empty.style.margin = '0';
-    empty.textContent = 'Belum ada foto bukti sholat yang tersimpan.';
-    gallery.appendChild(empty);
+    const emp = document.createElement('p');
+    emp.style.color = 'var(--muted)';
+    emp.style.fontSize = '0.84rem';
+    emp.style.margin = '0';
+    emp.textContent = 'Belum ada foto bukti sholat.';
+    gallery.appendChild(emp);
   } else {
     for (const pl of photoLogs) {
       const fig = document.createElement('div');
       fig.style.textAlign = 'center';
-
       const img = document.createElement('img');
       img.src = pl.photoDataUrl;
       img.alt = pl.prayerKey;
       img.style.width = '100%';
       img.style.aspectRatio = '1';
       img.style.objectFit = 'cover';
-      img.style.borderRadius = '12px';
-      img.style.border = '1px solid var(--border)';
-
+      img.style.borderRadius = '10px';
       const cap = document.createElement('div');
-      cap.style.fontSize = '0.74rem';
+      cap.style.fontSize = '0.72rem';
       cap.style.fontWeight = '700';
-      cap.style.marginTop = '4px';
-      cap.style.textTransform = 'capitalize';
       cap.textContent = `${pl.prayerKey} • ${pl.date.slice(5)}`;
-
       fig.appendChild(img);
       fig.appendChild(cap);
       gallery.appendChild(fig);
     }
   }
+
+  // Sunnah Habits checklist
+  const sunnahList = $('sunnahList');
+  sunnahList.innerHTML = '';
+  for (const h of SUNNAH_HABITS) {
+    const done = state.sunnahDone.has(h.id);
+    const label = document.createElement('label');
+    label.className = `prayer-row${done ? ' done' : ''}`;
+    label.style.cursor = 'pointer';
+
+    const left = document.createElement('div');
+    const nm = document.createElement('div');
+    nm.className = 'prayer-name';
+    nm.textContent = h.label;
+    const ds = document.createElement('div');
+    ds.style.fontSize = '0.78rem';
+    ds.style.color = 'var(--muted)';
+    ds.textContent = h.desc;
+    left.appendChild(nm);
+    left.appendChild(ds);
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = done;
+    cb.addEventListener('change', () => {
+      if (cb.checked) state.sunnahDone.add(h.id);
+      else state.sunnahDone.delete(h.id);
+      renderIbadah();
+    });
+
+    label.appendChild(left);
+    label.appendChild(cb);
+    sunnahList.appendChild(label);
+  }
 }
 
-function renderQiblaAndTasbih() {
+function renderDoaAndAsma() {
+  const doaList = $('doaList');
+  if (doaList.children.length === 0) {
+    for (const d of DAILY_DOA) {
+      const row = document.createElement('div');
+      row.className = 'prayer-row';
+      row.style.flexDirection = 'column';
+      row.style.alignItems = 'stretch';
+
+      const head = document.createElement('div');
+      head.style.display = 'flex';
+      head.style.justifyContent = 'space-between';
+      head.style.fontWeight = '800';
+      head.style.fontSize = '0.9rem';
+      head.textContent = `${d.title} (${d.category})`;
+
+      const ar = document.createElement('div');
+      ar.className = 'arabic';
+      ar.style.fontSize = '1.35rem';
+      ar.style.textAlign = 'right';
+      ar.style.color = 'var(--emerald-deep)';
+      ar.textContent = d.arabic;
+
+      const lt = document.createElement('div');
+      lt.style.fontSize = '0.8rem';
+      lt.style.fontStyle = 'italic';
+      lt.style.color = 'var(--muted)';
+      lt.textContent = d.latin;
+
+      const tr = document.createElement('div');
+      tr.style.fontSize = '0.86rem';
+      tr.textContent = d.translation;
+
+      row.appendChild(head);
+      row.appendChild(ar);
+      row.appendChild(lt);
+      row.appendChild(tr);
+      doaList.appendChild(row);
+    }
+  }
+
+  const asmaGrid = $('asmaGrid');
+  if (asmaGrid.children.length === 0) {
+    for (const a of ASMAUL_HUSNA) {
+      const c = document.createElement('div');
+      c.className = 'asma-card';
+      const ar = document.createElement('div');
+      ar.className = 'arabic';
+      ar.style.fontSize = '1.4rem';
+      ar.style.color = 'var(--emerald-deep)';
+      ar.textContent = a.arabic;
+      const lt = document.createElement('div');
+      lt.style.fontWeight = '800';
+      lt.style.fontSize = '0.86rem';
+      lt.textContent = `${a.num}. ${a.latin}`;
+      const mn = document.createElement('div');
+      mn.style.fontSize = '0.76rem';
+      mn.style.color = 'var(--muted)';
+      mn.textContent = a.meaning;
+      c.appendChild(ar);
+      c.appendChild(lt);
+      c.appendChild(mn);
+      asmaGrid.appendChild(c);
+    }
+  }
+}
+
+function renderKiblatTasbihZakat() {
   const bearing = calculateQiblaBearing(state.city.lat, state.city.lng);
-  $('qiblaDegree').textContent = `${bearing.toFixed(1)}° dari Utara (${state.city.name})`;
-  const relAngle = (bearing - state.compassHeading + 360) % 360;
-  $('compassArrow').style.transform = `rotate(${relAngle}deg)`;
+  const distKm = calculateDistanceToKabahKm(state.city.lat, state.city.lng);
+  $('qiblaDegree').textContent = `${bearing.toFixed(1)}° Barat Laut • ${distKm.toLocaleString('id-ID')} km ke Ka'bah (${state.city.name})`;
+  $('compassArrow').style.transform = `rotate(${(bearing - state.compassHeading + 360) % 360}deg)`;
 
   const preset = DZIKIR_PRESETS.find((d) => d.id === state.tasbihPreset) || DZIKIR_PRESETS[0];
   $('tasbihArabic').textContent = preset.arabic;
@@ -736,14 +1189,31 @@ function renderQiblaAndTasbih() {
     }
   }
   sel.value = preset.id;
+
+  // Zakat calculation
+  const income = Math.max(0, Number($('zakatIncomeInput').value || 0));
+  const bonus = Math.max(0, Number($('zakatBonusInput').value || 0));
+  const debt = Math.max(0, Number($('zakatDebtInput').value || 0));
+  const net = Math.max(0, income + bonus - debt);
+  const nisab = state.zakatMode === 'penghasilan' ? 10625000 : 127500000;
+  const wajib = net >= nisab;
+  const zakat = wajib ? Math.round(net * 0.025) : 0;
+  $('zakatResultAmount').textContent = `Rp ${zakat.toLocaleString('id-ID')}`;
+  $('zakatStatusText').textContent = wajib
+    ? 'Mencapai Nisab • Wajib Zakat (2,5%)'
+    : `Belum mencapai nisab (Rp ${nisab.toLocaleString('id-ID')})`;
 }
 
 function renderAll() {
   renderAuth();
-  renderSchedule();
+  renderBeranda();
+  renderWallpaperControls();
+  renderWallpaperCanvas();
+  renderAlarmTab();
   renderQuotes();
-  renderTracker();
-  renderQiblaAndTasbih();
+  renderIbadah();
+  renderDoaAndAsma();
+  renderKiblatTasbihZakat();
   checkLockScreenAndAlerts();
 }
 
@@ -758,64 +1228,6 @@ function openPhotoModal(prayerKey) {
   $('photoModal').classList.remove('hidden');
 }
 
-function downloadQuoteCard() {
-  const pool = getFilteredQuotes();
-  const quote = pool[state.currentQuoteIndex % pool.length] || QURAN_QUOTES[0];
-  const canvas = document.createElement('canvas');
-  canvas.width = 1080;
-  canvas.height = 1080;
-  const ctx = canvas.getContext('2d');
-
-  const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
-  grad.addColorStop(0, '#093528');
-  grad.addColorStop(1, '#15614a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 1080, 1080);
-
-  ctx.strokeStyle = 'rgba(246, 220, 163, 0.45)';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(52, 52, 976, 976);
-
-  ctx.fillStyle = '#f6dca3';
-  ctx.font = 'bold 34px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('SAKINAH • AYAT AL-QUR\'AN', 540, 145);
-
-  ctx.fillStyle = '#ffffff';
-  ctx.font = '56px serif';
-  wrapText(ctx, quote.arabic, 540, 340, 860, 88);
-
-  ctx.fillStyle = '#f3e8cf';
-  ctx.font = '32px sans-serif';
-  wrapText(ctx, `"${quote.translation}"`, 540, 620, 840, 48);
-
-  ctx.fillStyle = '#f6dca3';
-  ctx.font = 'bold 34px sans-serif';
-  ctx.fillText(`QS. ${quote.surah}: ${quote.ayahNumber}`, 540, 930);
-
-  const link = document.createElement('a');
-  link.download = `sakinah-${quote.id}.png`;
-  link.href = canvas.toDataURL('image/png');
-  link.click();
-}
-
-function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
-  const words = text.split(' ');
-  let line = '';
-  let cy = y;
-  for (const w of words) {
-    const test = line ? `${line} ${w}` : w;
-    if (ctx.measureText(test).width > maxWidth && line) {
-      ctx.fillText(line, x, cy);
-      line = w;
-      cy += lineHeight;
-    } else {
-      line = test;
-    }
-  }
-  if (line) ctx.fillText(line, x, cy);
-}
-
 async function loadPrayerTimes() {
   const res = await fetchPrayerTimes(new Date(), state.city);
   state.prayerTimes = res.times;
@@ -824,9 +1236,7 @@ async function loadPrayerTimes() {
   renderAll();
 }
 
-// Wire UI events
 function bindEvents() {
-  // Cities dropdown
   const citySel = $('citySelect');
   for (const c of INDONESIAN_CITIES) {
     const opt = document.createElement('option');
@@ -842,7 +1252,12 @@ function bindEvents() {
     if (state.user) await saveSettingsToCloud();
   });
 
-  // Auth button
+  $('themeToggleBtn').addEventListener('click', () => {
+    state.darkMode = !state.darkMode;
+    document.documentElement.setAttribute('data-theme', state.darkMode ? 'dark' : 'light');
+    $('themeToggleBtn').textContent = state.darkMode ? '☀️' : '🌙';
+  });
+
   $('authBtn').addEventListener('click', async () => {
     if (state.user) {
       await signOut(auth);
@@ -852,18 +1267,82 @@ function bindEvents() {
     }
   });
 
-  // Tabs
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
+  document.querySelectorAll('.dock-btn').forEach((btn) =>
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab)),
+  );
+  document.querySelectorAll('[data-jump]').forEach((btn) =>
+    btn.addEventListener('click', () => switchTab(btn.dataset.jump)),
+  );
+
+  $('quickWallpaperBtn').addEventListener('click', () => switchTab('wallpaper'));
+
+  // Inspirasi Harian tabs
+  document.querySelectorAll('[data-insp]').forEach((btn) =>
     btn.addEventListener('click', () => {
-      state.activeTab = btn.dataset.tab;
-      document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      document.querySelectorAll('.tab-panel').forEach((panel) => {
-        panel.classList.toggle('hidden', panel.id !== `tab-${state.activeTab}`);
-      });
-    });
+      state.inspTab = btn.dataset.insp;
+      renderBeranda();
+    }),
+  );
+  $('homeInspNextBtn').addEventListener('click', () => {
+    state.inspIdx += 1;
+    renderBeranda();
+  });
+  $('homeInspWallpaperBtn').addEventListener('click', () => {
+    const q = QURAN_QUOTES[(new Date().getDate() + state.inspIdx) % QURAN_QUOTES.length];
+    state.wallpaperQuoteId = q.id;
+    switchTab('wallpaper');
+    renderWallpaperControls();
+    renderWallpaperCanvas();
   });
 
-  // Notification permission
+  // Wallpaper Studio controls
+  $('wallpaperQuoteSelect').addEventListener('change', (e) => {
+    state.wallpaperQuoteId = e.target.value;
+    renderWallpaperCanvas();
+  });
+  $('wpShowSchedule').addEventListener('change', (e) => {
+    state.wpShowSchedule = e.target.checked;
+    renderWallpaperCanvas();
+  });
+  $('wpShowDate').addEventListener('change', (e) => {
+    state.wpShowDate = e.target.checked;
+    renderWallpaperCanvas();
+  });
+  $('wpShowArabic').addEventListener('change', (e) => {
+    state.wpShowArabic = e.target.checked;
+    renderWallpaperCanvas();
+  });
+  $('shuffleWallpaperQuoteBtn').addEventListener('click', () => {
+    const idx = QURAN_QUOTES.findIndex((q) => q.id === state.wallpaperQuoteId);
+    state.wallpaperQuoteId = QURAN_QUOTES[(idx + 1) % QURAN_QUOTES.length].id;
+    renderWallpaperControls();
+    renderWallpaperCanvas();
+  });
+  $('downloadWallpaperBtn').addEventListener('click', () => {
+    renderWallpaperCanvas();
+    const link = document.createElement('a');
+    link.download = `sakinah-wallpaper-${state.wallpaperQuoteId}.png`;
+    link.href = $('wallpaperCanvas').toDataURL('image/png');
+    link.click();
+    showBanner('Wallpaper HD 9:16 berhasil diunduh! Siap dipasang sebagai Lock Screen / Home Screen.');
+  });
+
+  // Alarm settings
+  $('alarmMasterToggle').addEventListener('change', (e) => {
+    state.alarmEnabled = e.target.checked;
+  });
+  $('adzanSoundSelect').addEventListener('change', (e) => {
+    state.selectedAdzanSound = e.target.value;
+  });
+  $('testAlarmSoundBtn').addEventListener('click', () => {
+    playAlarmChime(state.selectedAdzanSound);
+    showBanner('Memutar uji nada alarm pengingat waktu sholat...');
+  });
+  $('saveAlarmSettingsBtn').addEventListener('click', async () => {
+    await saveSettingsToCloud();
+    showBanner('Pengaturan alarm pra-adzan berhasil disimpan ke akun Google.');
+  });
+
   $('notifBtn').addEventListener('click', async () => {
     if (!('Notification' in window)) {
       showBanner('Browser ini tidak mendukung notifikasi web.', true);
@@ -871,27 +1350,22 @@ function bindEvents() {
     }
     const perm = await Notification.requestPermission();
     showBanner(
-      perm === 'granted'
-        ? 'Pengingat notifikasi waktu sholat aktif di browser ini.'
-        : 'Izin notifikasi belum diberikan.',
+      perm === 'granted' ? 'Notifikasi alarm waktu sholat aktif di browser ini.' : 'Izin notifikasi belum diberikan.',
       perm !== 'granted',
     );
   });
 
-  // Lock screen toggle & preview
+  // Lock screen controls
   $('lockToggle').addEventListener('change', async (e) => {
     state.lockScreenEnabled = e.target.checked;
     if (state.user) await saveSettingsToCloud();
     checkLockScreenAndAlerts();
   });
-
   $('previewLockBtn').addEventListener('click', () => {
     state.forcePreviewLock = true;
     state.snoozeUntilMs = 0;
     checkLockScreenAndAlerts();
   });
-
-  // Lock screen photo input
   $('lockPhotoInput').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -905,7 +1379,6 @@ function bindEvents() {
       showBanner(err.message, true);
     }
   });
-
   $('unlockConfirmBtn').addEventListener('click', async () => {
     if (!state.pendingLockPhotoDataUrl) return;
     const prayerKey = $('prayerLockOverlay').dataset.prayerKey || 'subuh';
@@ -920,14 +1393,12 @@ function bindEvents() {
       showBanner('Alhamdulillah! Bukti foto sholat tersimpan & layar terbuka.');
     }
   });
-
   $('lockSnoozeBtn').addEventListener('click', () => {
     state.forcePreviewLock = false;
     state.snoozeUntilMs = Date.now() + 5 * 60 * 1000;
     checkLockScreenAndAlerts();
     showBanner('Layar kunci ditunda 5 menit. Segera tunaikan sholat ya.');
   });
-
   $('lockUdzurBtn').addEventListener('click', async () => {
     const prayerKey = $('prayerLockOverlay').dataset.prayerKey || 'subuh';
     const ok = await savePrayerLogToCloud({
@@ -973,31 +1444,41 @@ function bindEvents() {
   });
   $('favQuoteBtn').addEventListener('click', () => {
     const pool = getFilteredQuotes();
+    toggleFavoriteQuote(pool[state.currentQuoteIndex % pool.length] || QURAN_QUOTES[0]);
+  });
+  $('quoteToWallpaperBtn').addEventListener('click', () => {
+    const pool = getFilteredQuotes();
     const q = pool[state.currentQuoteIndex % pool.length] || QURAN_QUOTES[0];
-    toggleFavoriteQuote(q);
+    state.wallpaperQuoteId = q.id;
+    switchTab('wallpaper');
+    renderWallpaperControls();
+    renderWallpaperCanvas();
   });
   $('copyQuoteBtn').addEventListener('click', async () => {
     const pool = getFilteredQuotes();
     const q = pool[state.currentQuoteIndex % pool.length] || QURAN_QUOTES[0];
-    await navigator.clipboard.writeText(
-      `${q.arabic}\n\n"${q.translation}"\n— QS. ${q.surah}: ${q.ayahNumber}`,
-    );
+    await navigator.clipboard.writeText(`${q.arabic}\n\n"${q.translation}"\n— QS. ${q.surah}: ${q.ayahNumber}`);
     showBanner('Ayat Al-Qur\'an disalin ke clipboard.');
   });
-  $('downloadCardBtn').addEventListener('click', downloadQuoteCard);
 
-  // Tasbih actions
+  // Tilawah stopwatch
+  $('tilawahTimerBtn').addEventListener('click', () => {
+    state.tilawahRunning = !state.tilawahRunning;
+    showBanner(state.tilawahRunning ? 'Timer tilawah dimulai.' : 'Timer tilawah dijeda.');
+  });
+
+  // Tasbih & Zakat
   $('tasbihPresetSelect').addEventListener('change', async (e) => {
     const preset = DZIKIR_PRESETS.find((d) => d.id === e.target.value) || DZIKIR_PRESETS[0];
     state.tasbihPreset = preset.id;
     state.tasbihTarget = preset.target;
-    renderQiblaAndTasbih();
+    renderKiblatTasbihZakat();
     if (state.user) await saveSettingsToCloud();
   });
   $('tasbihCountBtn').addEventListener('click', async () => {
     state.tasbihCount += 1;
     if (navigator.vibrate) navigator.vibrate(18);
-    renderQiblaAndTasbih();
+    renderKiblatTasbihZakat();
     if (state.user && state.tasbihCount % 5 === 0) await saveSettingsToCloud();
   });
   $('tasbihSaveBtn').addEventListener('click', async () => {
@@ -1006,11 +1487,10 @@ function bindEvents() {
   });
   $('tasbihResetBtn').addEventListener('click', async () => {
     state.tasbihCount = 0;
-    renderQiblaAndTasbih();
+    renderKiblatTasbihZakat();
     if (state.user) await saveSettingsToCloud();
   });
 
-  // Compass sensor
   $('enableCompassBtn').addEventListener('click', async () => {
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
       const perm = await DeviceOrientationEvent.requestPermission();
@@ -1020,14 +1500,34 @@ function bindEvents() {
       }
     }
     window.addEventListener('deviceorientation', (ev) => {
-      const heading = ev.webkitCompassHeading ?? (ev.alpha != null ? 360 - ev.alpha : 0);
-      state.compassHeading = heading;
-      renderQiblaAndTasbih();
+      state.compassHeading = ev.webkitCompassHeading ?? (ev.alpha != null ? 360 - ev.alpha : 0);
+      renderKiblatTasbihZakat();
     });
     showBanner('Sensor kompas perangkat diaktifkan.');
   });
+
+  document.querySelectorAll('[data-zmode]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      state.zakatMode = btn.dataset.zmode;
+      document.querySelectorAll('[data-zmode]').forEach((b) =>
+        b.classList.toggle('active', b === btn),
+      );
+      renderKiblatTasbihZakat();
+    }),
+  );
+  ['zakatIncomeInput', 'zakatBonusInput', 'zakatDebtInput'].forEach((id) =>
+    $(id).addEventListener('input', renderKiblatTasbihZakat),
+  );
 }
 
 bindEvents();
 await loadPrayerTimes();
-setInterval(checkLockScreenAndAlerts, 1000);
+setInterval(() => {
+  checkLockScreenAndAlerts();
+  if (state.tilawahRunning) {
+    state.tilawahSeconds += 1;
+    const mm = String(Math.floor(state.tilawahSeconds / 60)).padStart(2, '0');
+    const ss = String(state.tilawahSeconds % 60).padStart(2, '0');
+    $('tilawahTimerBtn').textContent = `⏸ Tilawah ${mm}:${ss}`;
+  }
+}, 1000);
