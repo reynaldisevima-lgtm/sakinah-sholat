@@ -1,0 +1,232 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection prayerLogs (ID: {uid}_{YYYY-MM-DD}_{prayerKey})
+//     ownerId: string (required, immutable, 1..128)
+//     date: string (required, immutable, YYYY-MM-DD)
+//     prayerKey: string (required, immutable, subuh|dzuhur|ashar|maghrib|isya)
+//     status: string (required, completed|udzur|pending)
+//     completedAt: string (required, ISO-8601, 20..40)
+//     photoDataUrl: string (required, data:image/ JPEG/PNG/WebP <= 200000; non-empty when completed)
+//     note: string (required, 0..300)
+//     city: string (required, 1..80)
+//     updatedAt: string (required, ISO-8601, 20..40)
+// - Collection favoriteQuotes (ID: {uid}_{quoteId})
+//     ownerId: string (required, immutable, 1..128)
+//     quoteId: string (required, immutable, 1..60, ^[a-z0-9-]+$)
+//     surah: string (required, 1..80)
+//     ayahNumber: string (required, 1..20)
+//     arabic: string (required, 1..1000)
+//     latin: string (required, 0..1000)
+//     translation: string (required, 1..1200)
+//     mood: string (required, tenang|syukur|sabar|rezeki|semangat|taubat|sholat)
+//     savedAt: string (required, immutable, ISO-8601, 20..40)
+// - Collection userSettings (ID: {uid})
+//     ownerId: string (required, immutable, == userId)
+//     cityName: string (required, 1..80)
+//     latitude: number (required, -90..90)
+//     longitude: number (required, -180..180)
+//     lockScreenEnabled: bool (required)
+//     reminderMinutesBefore: int (required, 0..60)
+//     tasbihCount: int (required, 0..1000000)
+//     tasbihTarget: int (required, 1..1000)
+//     tasbihPreset: string (required, 1..80)
+//     updatedAt: string (required, ISO-8601, 20..40)
+//
+// Access Matrix:
+// - prayerLogs: get/list/delete: owner (resource.data.ownerId == request.auth.uid);
+//   create: owner with deterministic doc ID & schema validation;
+//   update: owner with immutable ownerId/date/prayerKey & schema validation.
+// - favoriteQuotes: get/list/delete: owner (resource.data.ownerId == request.auth.uid);
+//   create: owner with deterministic doc ID & schema validation;
+//   update: owner with immutable ownerId/quoteId/savedAt & schema validation.
+// - userSettings: get/delete: owner (userId == request.auth.uid); list: denied;
+//   create: owner with ownerId == userId & schema validation;
+//   update: owner with immutable ownerId & schema validation.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidDateKey(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidIsoTimestamp(val) {
+      return val is string
+        && val.size() >= 20
+        && val.size() <= 40
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$');
+    }
+
+    function isValidPhotoDataUrl(val) {
+      return val is string
+        && val.size() >= 30
+        && val.size() <= 200000
+        && val[0:11] == 'data:image/';
+    }
+
+    function isValidPrayerLog(data) {
+      return hasRequiredFields(data, [
+          'ownerId', 'date', 'prayerKey', 'status', 'completedAt',
+          'photoDataUrl', 'note', 'city', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId', 'date', 'prayerKey', 'status', 'completedAt',
+          'photoDataUrl', 'note', 'city', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && isValidDateKey(data.date)
+        && data.prayerKey in ['subuh', 'dzuhur', 'ashar', 'maghrib', 'isya']
+        && data.status in ['completed', 'udzur', 'pending']
+        && isValidIsoTimestamp(data.completedAt)
+        && isValidIsoTimestamp(data.updatedAt)
+        && data.photoDataUrl is string
+        && data.photoDataUrl.size() <= 200000
+        && (
+          (data.status == 'completed' && isValidPhotoDataUrl(data.photoDataUrl))
+          || (data.status != 'completed' && (data.photoDataUrl == '' || isValidPhotoDataUrl(data.photoDataUrl)))
+        )
+        && data.note is string
+        && data.note.size() <= 300
+        && data.city is string
+        && data.city.size() >= 1
+        && data.city.size() <= 80;
+    }
+
+    function isValidFavoriteQuote(data) {
+      return hasRequiredFields(data, [
+          'ownerId', 'quoteId', 'surah', 'ayahNumber', 'arabic',
+          'latin', 'translation', 'mood', 'savedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId', 'quoteId', 'surah', 'ayahNumber', 'arabic',
+          'latin', 'translation', 'mood', 'savedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.quoteId is string
+        && data.quoteId.size() >= 1
+        && data.quoteId.size() <= 60
+        && data.quoteId.matches('^[a-z0-9-]+$')
+        && data.surah is string
+        && data.surah.size() >= 1
+        && data.surah.size() <= 80
+        && data.ayahNumber is string
+        && data.ayahNumber.size() >= 1
+        && data.ayahNumber.size() <= 20
+        && data.arabic is string
+        && data.arabic.size() >= 1
+        && data.arabic.size() <= 1000
+        && data.latin is string
+        && data.latin.size() <= 1000
+        && data.translation is string
+        && data.translation.size() >= 1
+        && data.translation.size() <= 1200
+        && data.mood in ['tenang', 'syukur', 'sabar', 'rezeki', 'semangat', 'taubat', 'sholat']
+        && isValidIsoTimestamp(data.savedAt);
+    }
+
+    function isValidUserSettings(data) {
+      return hasRequiredFields(data, [
+          'ownerId', 'cityName', 'latitude', 'longitude', 'lockScreenEnabled',
+          'reminderMinutesBefore', 'tasbihCount', 'tasbihTarget', 'tasbihPreset', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId', 'cityName', 'latitude', 'longitude', 'lockScreenEnabled',
+          'reminderMinutesBefore', 'tasbihCount', 'tasbihTarget', 'tasbihPreset', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.cityName is string
+        && data.cityName.size() >= 1
+        && data.cityName.size() <= 80
+        && data.latitude is number
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && data.longitude is number
+        && data.longitude >= -180
+        && data.longitude <= 180
+        && data.lockScreenEnabled is bool
+        && data.reminderMinutesBefore is int
+        && data.reminderMinutesBefore >= 0
+        && data.reminderMinutesBefore <= 60
+        && data.tasbihCount is int
+        && data.tasbihCount >= 0
+        && data.tasbihCount <= 1000000
+        && data.tasbihTarget is int
+        && data.tasbihTarget >= 1
+        && data.tasbihTarget <= 1000
+        && data.tasbihPreset is string
+        && data.tasbihPreset.size() >= 1
+        && data.tasbihPreset.size() <= 80
+        && isValidIsoTimestamp(data.updatedAt);
+    }
+
+    match /prayerLogs/{logId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && logId == request.auth.uid + '_' + request.resource.data.date + '_' + request.resource.data.prayerKey
+        && isValidPrayerLog(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'date', 'prayerKey'])
+        && isValidPrayerLog(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /favoriteQuotes/{favId} {
+      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && favId == request.auth.uid + '_' + request.resource.data.quoteId
+        && isValidFavoriteQuote(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'quoteId', 'savedAt'])
+        && isValidFavoriteQuote(request.resource.data);
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /userSettings/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.ownerId == userId
+        && isValidUserSettings(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['ownerId'])
+        && isValidUserSettings(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

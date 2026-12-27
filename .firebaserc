@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "extreme-phoenix-gtpdm",
+    "production": "extreme-phoenix-gtpdm"
+  }
+}

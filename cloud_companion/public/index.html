@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sakinah — Pengingat Sholat & Quote Ayat Al-Qur'an</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">☪</div>
+          <div>
+            <h1>Sakinah</h1>
+            <p>Pengingat Sholat • Bukti Foto Kunci Layar • Ayat Al-Qur'an</p>
+          </div>
+        </div>
+        <div class="auth-bar">
+          <select id="citySelect" class="city-select" aria-label="Pilih kota"></select>
+          <button id="authBtn" class="btn btn-primary" type="button">Sign in with Google</button>
+        </div>
+      </header>
+
+      <div id="statusBanner" class="banner hidden" role="status"></div>
+
+      <section class="hero-card">
+        <div class="hero-grid">
+          <div>
+            <div class="hero-eyebrow" id="heroMeta">Memuat jadwal sholat...</div>
+            <h2 class="hero-title" id="nextPrayerLabel">Menuju Waktu Sholat</h2>
+            <div class="hero-countdown" id="countdownDisplay">--:--:--</div>
+            <p class="hero-sub">
+              Jaga sholat tepat waktu dengan pengingat otomatis dan layar kunci foto bukti sholat.
+            </p>
+          </div>
+          <div class="hero-actions">
+            <label class="lock-pill">
+              <input id="lockToggle" type="checkbox" checked />
+              <span>Kunci Layar Sebelum Foto Sholat</span>
+            </label>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button id="previewLockBtn" class="btn btn-gold" type="button">
+                🔒 Uji Layar Kunci
+              </button>
+              <button id="notifBtn" class="btn btn-outline" type="button">
+                🔔 Aktifkan Notifikasi
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <nav class="tabs" aria-label="Navigasi utama">
+        <button class="tab-btn active" data-tab="jadwal" type="button">🕌 Jadwal Sholat</button>
+        <button class="tab-btn" data-tab="quran" type="button">📖 Quote Al-Qur'an</button>
+        <button class="tab-btn" data-tab="tracker" type="button">📊 Tracker Istiqomah</button>
+        <button class="tab-btn" data-tab="ibadah" type="button">🧭 Kiblat & Tasbih</button>
+      </nav>
+
+      <!-- TAB 1: JADWAL SHOLAT -->
+      <section id="tab-jadwal" class="tab-panel">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Jadwal Sholat Hari Ini</h2>
+            <div id="prayerList" class="prayer-list"></div>
+          </div>
+          <div class="card">
+            <h2>Ayat Pilihan Hari Ini</h2>
+            <div class="quote-box">
+              <p id="homeQuoteArabic" class="arabic quote-arabic"></p>
+              <p id="homeQuoteId" class="quote-id"></p>
+              <div id="homeQuoteRef" class="quote-ref"></div>
+            </div>
+            <div style="margin-top:16px;padding:14px;border-radius:14px;background:var(--surface-soft);font-size:0.86rem;color:var(--muted);line-height:1.55;">
+              <strong style="color:var(--emerald-deep);">Cara Kerja Layar Kunci Sholat:</strong>
+              Saat waktu sholat masuk dan mode Kunci Layar aktif, layar akan terkunci otomatis sampai kamu melampirkan foto bukti sholat (sajadah, mukena, atau masjid). Foto terkompresi dan tersinkron ke akun Google kamu.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: QUOTE AL-QUR'AN -->
+      <section id="tab-quran" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Quote Ayat Al-Qur'an</h2>
+            <div id="moodChips" class="mood-chips"></div>
+            <div class="quote-box">
+              <p id="quoteArabic" class="arabic quote-arabic"></p>
+              <p id="quoteLatin" class="quote-latin"></p>
+              <p id="quoteTranslation" class="quote-id"></p>
+              <div id="quoteRef" class="quote-ref"></div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+              <button id="nextQuoteBtn" class="btn btn-primary" type="button">Ayat Lainnya</button>
+              <button id="favQuoteBtn" class="btn btn-gold" type="button">☆ Simpan Favorit</button>
+              <button id="downloadCardBtn" class="btn btn-outline" type="button">🖼 Unduh Kartu</button>
+              <button id="copyQuoteBtn" class="btn btn-outline" type="button">📋 Salin</button>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Ayat Favorit Tersimpan</h2>
+            <div id="favoritesList" class="prayer-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TRACKER ISTIQOMAH -->
+      <section id="tab-tracker" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Ringkasan Istiqomah</h2>
+            <div class="stats-row">
+              <div class="stat-tile">
+                <div class="stat-val" id="statToday">0/5</div>
+                <div class="stat-lbl">Hari Ini</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-val" id="statStreak">0 hari</div>
+                <div class="stat-lbl">Streak 5 Waktu</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-val" id="statPhotos">0</div>
+                <div class="stat-lbl">Bukti Foto</div>
+              </div>
+            </div>
+            <h3>Grafik 7 Hari Terakhir</h3>
+            <div id="weekBars" class="week-bars"></div>
+          </div>
+          <div class="card">
+            <h2>Galeri Bukti Foto Sholat</h2>
+            <div id="photoGallery" style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: KIBLAT & TASBIH -->
+      <section id="tab-ibadah" class="tab-panel hidden">
+        <div class="grid-2">
+          <div class="card" style="text-align:center;">
+            <h2>Kompas Arah Kiblat</h2>
+            <p id="qiblaDegree" style="color:var(--muted);font-size:0.9rem;margin:0;">Menghitung arah Ka'bah...</p>
+            <div class="compass-dial">
+              <div id="compassArrow" class="compass-arrow"></div>
+              <div style="font-size:0.75rem;font-weight:800;color:var(--emerald-deep);background:#fff;padding:4px 8px;border-radius:999px;border:1px solid var(--border);">KIBLAT</div>
+            </div>
+            <button id="enableCompassBtn" class="btn btn-outline" type="button">
+              🧭 Aktifkan Sensor Kompas HP
+            </button>
+          </div>
+          <div class="card" style="text-align:center;">
+            <h2>Tasbih Digital</h2>
+            <select id="tasbihPresetSelect" class="city-select" style="width:100%;margin-bottom:12px;"></select>
+            <div id="tasbihArabic" class="arabic" style="font-size:1.75rem;color:var(--emerald-deep);"></div>
+            <div id="tasbihMeaning" style="font-size:0.86rem;color:var(--muted);margin-bottom:6px;"></div>
+            <button id="tasbihCountBtn" class="tasbih-btn" type="button">0</button>
+            <div id="tasbihProgress" style="font-size:0.85rem;color:var(--muted);margin-bottom:12px;"></div>
+            <div style="display:flex;gap:10px;justify-content:center;">
+              <button id="tasbihSaveBtn" class="btn btn-primary" type="button">Simpan Progres</button>
+              <button id="tasbihResetBtn" class="btn btn-outline" type="button">Reset</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- PRAYER LOCK SCREEN OVERLAY -->
+    <div id="prayerLockOverlay" class="lock-overlay hidden" role="dialog" aria-modal="true">
+      <div class="lock-card">
+        <div class="lock-icon">🔒</div>
+        <div style="font-size:0.78rem;letter-spacing:0.1em;text-transform:uppercase;color:#f6dca3;font-weight:700;">
+          Layar Kunci Pengingat Sholat
+        </div>
+        <h2 id="lockPrayerTitle" style="margin:6px 0 8px;font-size:1.65rem;">Waktunya Sholat</h2>
+        <p id="lockPrayerSub" style="margin:0;color:rgba(255,255,255,0.85);font-size:0.9rem;line-height:1.55;"></p>
+
+        <div class="lock-quote">
+          <div id="lockQuoteArabic" class="arabic" style="font-size:1.35rem;color:#fbe3ae;"></div>
+          <div id="lockQuoteId" style="font-size:0.84rem;color:rgba(255,255,255,0.88);margin-top:6px;line-height:1.5;"></div>
+        </div>
+
+        <img id="lockPhotoPreview" class="lock-preview hidden" alt="Pratinjau foto sholat" />
+
+        <label class="upload-label" for="lockPhotoInput">
+          📷 Ambil / Lampirkan Foto Sholat untuk Membuka
+        </label>
+        <input id="lockPhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
+
+        <button id="unlockConfirmBtn" class="btn btn-primary hidden" style="width:100%;margin-top:10px;padding:13px;" type="button">
+          ✅ Simpan Bukti Foto & Buka Layar
+        </button>
+
+        <div class="lock-secondary-actions">
+          <button id="lockSnoozeBtn" class="lock-ghost" type="button">⏳ Tunda 5 Menit</button>
+          <button id="lockUdzurBtn" class="lock-ghost" type="button">🌿 Sedang Udzur Syar'i</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MANUAL PHOTO MODAL -->
+    <div id="photoModal" class="modal-backdrop hidden">
+      <div class="modal-box">
+        <h3 id="modalPrayerTitle" style="margin:0 0 8px;">Bukti Foto Sholat</h3>
+        <p style="margin:0 0 12px;font-size:0.85rem;color:var(--muted);">
+          Ambil foto sajadah, mukena, atau masjid setelah sholat untuk melengkapi catatan ibadahmu.
+        </p>
+        <input id="modalPhotoInput" type="file" accept="image/*" capture="environment" style="width:100%;margin-bottom:10px;" />
+        <img id="modalPhotoPreview" class="lock-preview hidden" alt="Pratinjau bukti sholat" />
+        <input
+          id="modalNoteInput"
+          type="text"
+          maxlength="200"
+          placeholder="Catatan syukur singkat (opsional)"
+          style="width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--border);margin:10px 0 14px;font-family:inherit;"
+        />
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button id="closeModalBtn" class="btn btn-outline" type="button">Batal</button>
+          <button id="saveModalPhotoBtn" class="btn btn-primary" type="button">Simpan Bukti</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

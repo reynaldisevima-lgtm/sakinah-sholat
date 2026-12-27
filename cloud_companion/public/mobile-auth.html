@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Masuk Google — Sakinah</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: linear-gradient(150deg, #093528, #145e47);
+        color: #fff;
+        padding: 20px;
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(246, 220, 163, 0.35);
+        border-radius: 22px;
+        padding: 28px 22px;
+        text-align: center;
+      }
+      button {
+        width: 100%;
+        padding: 14px 18px;
+        border: none;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #e5b75a, #c6933a);
+        color: #1f1606;
+        font-weight: 800;
+        font-size: 1rem;
+        cursor: pointer;
+        margin-top: 16px;
+      }
+      .status {
+        margin-top: 14px;
+        font-size: 0.9rem;
+        color: #f6dca3;
+        min-height: 22px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div style="font-size:40px;margin-bottom:8px;">☪</div>
+      <h1 style="margin:0 0 8px;font-size:1.4rem;">Masuk ke Sakinah</h1>
+      <p style="margin:0;opacity:0.85;font-size:0.92rem;line-height:1.5;">
+        Hubungkan akun Google kamu untuk menyinkronkan jadwal, bukti foto sholat, dan ayat Al-Qur'an favorit.
+      </p>
+      <button id="loginBtn" type="button">Sign in with Google</button>
+      <div id="status" class="status"></div>
+    </div>
+
+    <script type="module">
+      import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+      import {
+        getAuth,
+        GoogleAuthProvider,
+        signInWithPopup,
+      } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+
+      const statusEl = document.getElementById('status');
+      const params = new URLSearchParams(window.location.search);
+      const scheme = params.get('scheme') || 'sakinah';
+
+      const config = await fetch('/firebase-config.json').then((r) => r.json());
+      const app = initializeApp(config);
+      const auth = getAuth(app);
+
+      document.getElementById('loginBtn').addEventListener('click', async () => {
+        statusEl.textContent = 'Membuka jendela masuk Google...';
+        try {
+          const result = await signInWithPopup(auth, new GoogleAuthProvider());
+          const user = result.user;
+          const idToken = await user.getIdToken();
+          const refreshToken = user.refreshToken || '';
+          const callbackUrl =
+            `${scheme}://auth?` +
+            new URLSearchParams({
+              uid: user.uid,
+              email: user.email || '',
+              displayName: user.displayName || 'Pengguna',
+              idToken,
+              refreshToken,
+            }).toString();
+          statusEl.textContent = 'Berhasil masuk! Kembali ke aplikasi Sakinah...';
+          window.location.href = callbackUrl;
+        } catch (err) {
+          statusEl.textContent = `Gagal masuk: ${err?.message || err}`;
+        }
+      });
+    </script>
+  </body>
+</html>

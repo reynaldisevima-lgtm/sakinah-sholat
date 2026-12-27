@@ -1,0 +1,312 @@
+package com.sakinah.sakinah_sholat
+
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import android.util.Base64
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
+import java.util.Calendar
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+class MainActivity : FlutterActivity(), SensorEventListener {
+    private val methodChannelName = "sakinah/native"
+    private val compassChannelName = "sakinah/compass"
+    private val reqCamera = 4001
+    private val reqGallery = 4002
+
+    private var pendingPhotoResult: MethodChannel.Result? = null
+    private var pendingAuthResult: MethodChannel.Result? = null
+    private var compassSink: EventChannel.EventSink? = null
+    private var sensorManager: SensorManager? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        ensureNotificationChannel()
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, methodChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "capturePrayerPhoto" -> {
+                        val source = call.argument<String>("source") ?: "camera"
+                        launchPhotoPicker(source, result)
+                    }
+                    "startWebAuth" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        launchWebAuth(url, result)
+                    }
+                    "schedulePrayerNotifications" -> {
+                        @Suppress("UNCHECKED_CAST")
+                        val items = call.argument<List<Map<String, Any>>>("items") ?: emptyList()
+                        val ok = schedulePrayerAlarms(items)
+                        result.success(ok)
+                    }
+                    "setLockTaskMode" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        try {
+                            if (enabled) startLockTask() else stopLockTask()
+                        } catch (_: Exception) {
+                            // Screen pinning is optional if user declines or device restricts it.
+                        }
+                        result.success(null)
+                    }
+                    "shareText" -> {
+                        val text = call.argument<String>("text") ?: ""
+                        if (text.isNotEmpty()) {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                putExtra(Intent.EXTRA_TEXT, text)
+                                type = "text/plain"
+                            }
+                            startActivity(Intent.createChooser(sendIntent, "Bagikan Ayat Al-Qur'an"))
+                            result.success(true)
+                        } else {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, compassChannelName)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    compassSink = events
+                    sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                    val rotation = sensorManager?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+                    if (rotation != null) {
+                        sensorManager?.registerListener(
+                            this@MainActivity,
+                            rotation,
+                            SensorManager.SENSOR_DELAY_UI
+                        )
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    sensorManager?.unregisterListener(this@MainActivity)
+                    compassSink = null
+                }
+            })
+    }
+
+    private fun launchPhotoPicker(source: String, result: MethodChannel.Result) {
+        if (pendingPhotoResult != null) {
+            result.success(null)
+            return
+        }
+        pendingPhotoResult = result
+        try {
+            if (source == "camera") {
+                val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, reqCamera)
+            } else {
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    type = "image/*"
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(intent, reqGallery)
+            }
+        } catch (_: Exception) {
+            pendingPhotoResult?.success(null)
+            pendingPhotoResult = null
+        }
+    }
+
+    private fun launchWebAuth(url: String, result: MethodChannel.Result) {
+        if (url.isEmpty()) {
+            result.error("INVALID_URL", "URL login tidak valid.", null)
+            return
+        }
+        pendingAuthResult = result
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            startActivity(intent)
+        } catch (e: Exception) {
+            pendingAuthResult = null
+            result.error("AUTH_LAUNCH_FAILED", e.message, null)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val data = intent.data
+        if (data != null && data.scheme == "sakinah") {
+            pendingAuthResult?.success(data.toString())
+            pendingAuthResult = null
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqCamera || requestCode == reqGallery) {
+            val callback = pendingPhotoResult
+            pendingPhotoResult = null
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                callback?.success(null)
+                return
+            }
+            val bitmap: Bitmap? = if (requestCode == reqCamera) {
+                @Suppress("DEPRECATION")
+                data.extras?.get("data") as? Bitmap
+            } else {
+                data.data?.let { uri ->
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                }
+            }
+            if (bitmap == null) {
+                callback?.success(null)
+                return
+            }
+            callback?.success(encodeBitmapToDataUrl(bitmap))
+        }
+    }
+
+    private fun encodeBitmapToDataUrl(source: Bitmap): String {
+        val maxSide = 720
+        val longest = max(source.width, source.height)
+        val resized = if (longest > maxSide) {
+            val scale = maxSide.toFloat() / longest.toFloat()
+            Bitmap.createScaledBitmap(
+                source,
+                (source.width * scale).roundToInt(),
+                (source.height * scale).roundToInt(),
+                true
+            )
+        } else {
+            source
+        }
+        val out = ByteArrayOutputStream()
+        resized.compress(Bitmap.CompressFormat.JPEG, 68, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        return "data:image/jpeg;base64,$b64"
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                PrayerAlarmReceiver.CHANNEL_ID,
+                "Pengingat Waktu Sholat",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Notifikasi waktu sholat 5 waktu Sakinah"
+            }
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun schedulePrayerAlarms(items: List<Map<String, Any>>): Boolean {
+        val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+        val now = Calendar.getInstance()
+        for (item in items) {
+            val id = (item["id"] as? Number)?.toInt() ?: continue
+            val title = item["title"] as? String ?: continue
+            val body = item["body"] as? String ?: continue
+            val hour = (item["hour"] as? Number)?.toInt() ?: continue
+            val minute = (item["minute"] as? Number)?.toInt() ?: continue
+
+            val target = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (before(now)) add(Calendar.DAY_OF_YEAR, 1)
+            }
+
+            val intent = Intent(this, PrayerAlarmReceiver::class.java).apply {
+                putExtra("id", id)
+                putExtra("title", title)
+                putExtra("body", body)
+            }
+            val pi = PendingIntent.getBroadcast(
+                this,
+                id,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            alarmManager.setInexactRepeating(
+                AlarmManager.RTC_WAKEUP,
+                target.timeInMillis,
+                AlarmManager.INTERVAL_DAY,
+                pi
+            )
+        }
+        return true
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_ROTATION_VECTOR) {
+            val rotationMatrix = FloatArray(9)
+            val orientation = FloatArray(3)
+            SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+            SensorManager.getOrientation(rotationMatrix, orientation)
+            val azimuthDeg = ((Math.toDegrees(orientation[0].toDouble()) + 360.0) % 360.0)
+            compassSink?.success(azimuthDeg)
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+}
+
+class PrayerAlarmReceiver : BroadcastReceiver() {
+    companion object {
+        const val CHANNEL_ID = "sakinah_prayer_reminders"
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra("id", 101)
+        val title = intent.getStringExtra("title") ?: "Waktunya Sholat"
+        val body = intent.getStringExtra("body")
+            ?: "Tunaikan sholat dan lampirkan foto bukti sholat di Sakinah."
+
+        val openApp = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            id,
+            openApp,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.app.Notification.Builder(context, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            android.app.Notification.Builder(context)
+        }
+
+        val notification = builder
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(id, notification)
+    }
+}

@@ -1,0 +1,269 @@
+import AuthenticationServices
+import CoreLocation
+import Flutter
+import UIKit
+import UserNotifications
+
+@main
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  private var nativeBridge: SakinahNativeBridge?
+  private var compassHandler: SakinahCompassStreamHandler?
+
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    let methodChannel = FlutterMethodChannel(
+      name: "sakinah/native",
+      binaryMessenger: messenger
+    )
+    let bridge = SakinahNativeBridge()
+    self.nativeBridge = bridge
+    methodChannel.setMethodCallHandler { [weak bridge] call, result in
+      bridge?.handle(call: call, result: result)
+    }
+
+    let eventChannel = FlutterEventChannel(
+      name: "sakinah/compass",
+      binaryMessenger: messenger
+    )
+    let compass = SakinahCompassStreamHandler()
+    self.compassHandler = compass
+    eventChannel.setStreamHandler(compass)
+  }
+}
+
+final class SakinahNativeBridge: NSObject,
+  UIImagePickerControllerDelegate,
+  UINavigationControllerDelegate,
+  ASWebAuthenticationPresentationContextProviding
+{
+  private var pendingPhotoResult: FlutterResult?
+  private var webAuthSession: ASWebAuthenticationSession?
+
+  func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "capturePrayerPhoto":
+      let args = call.arguments as? [String: Any]
+      let source = args?["source"] as? String ?? "camera"
+      presentImagePicker(source: source, result: result)
+    case "startWebAuth":
+      let args = call.arguments as? [String: Any]
+      let urlString = args?["url"] as? String ?? ""
+      let scheme = args?["callbackScheme"] as? String ?? "sakinah"
+      startWebAuth(urlString: urlString, scheme: scheme, result: result)
+    case "schedulePrayerNotifications":
+      let args = call.arguments as? [String: Any]
+      let items = args?["items"] as? [[String: Any]] ?? []
+      scheduleNotifications(items: items, result: result)
+    case "shareText":
+      let args = call.arguments as? [String: Any]
+      let text = args?["text"] as? String ?? ""
+      shareText(text: text, result: result)
+    case "setLockTaskMode":
+      // iOS does not allow programmatic OS kiosk lock without MDM;
+      // in-app PrayerLockOverlay handles locking cleanly.
+      result(nil)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let keyWindow = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+    var top = keyWindow?.rootViewController
+    while let presented = top?.presentedViewController {
+      top = presented
+    }
+    return top
+  }
+
+  private func presentImagePicker(source: String, result: @escaping FlutterResult) {
+    guard pendingPhotoResult == nil else {
+      result(nil)
+      return
+    }
+    guard let presenter = topViewController() else {
+      result(nil)
+      return
+    }
+    pendingPhotoResult = result
+    let picker = UIImagePickerController()
+    picker.delegate = self
+    if source == "camera" && UIImagePickerController.isSourceTypeAvailable(.camera) {
+      picker.sourceType = .camera
+    } else {
+      picker.sourceType = .photoLibrary
+    }
+    presenter.present(picker, animated: true)
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    picker.dismiss(animated: true)
+    pendingPhotoResult?(nil)
+    pendingPhotoResult = nil
+  }
+
+  func imagePickerController(
+    _ picker: UIImagePickerController,
+    didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+  ) {
+    picker.dismiss(animated: true)
+    guard let image = info[.originalImage] as? UIImage else {
+      pendingPhotoResult?(nil)
+      pendingPhotoResult = nil
+      return
+    }
+    let resized = resizeImage(image: image, maxSide: 720)
+    if let data = resized.jpegData(compressionQuality: 0.65) {
+      let b64 = data.base64EncodedString()
+      pendingPhotoResult?("data:image/jpeg;base64,\(b64)")
+    } else {
+      pendingPhotoResult?(nil)
+    }
+    pendingPhotoResult = nil
+  }
+
+  private func resizeImage(image: UIImage, maxSide: CGFloat) -> UIImage {
+    let size = image.size
+    let maxDim = max(size.width, size.height)
+    guard maxDim > maxSide else { return image }
+    let scale = maxSide / maxDim
+    let newSize = CGSize(width: size.width * scale, height: size.height * scale)
+    let renderer = UIGraphicsImageRenderer(size: newSize)
+    return renderer.image { _ in
+      image.draw(in: CGRect(origin: .zero, size: newSize))
+    }
+  }
+
+  private func startWebAuth(
+    urlString: String,
+    scheme: String,
+    result: @escaping FlutterResult
+  ) {
+    guard let url = URL(string: urlString) else {
+      result(FlutterError(code: "INVALID_URL", message: "URL login tidak valid.", details: nil))
+      return
+    }
+    let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) {
+      [weak self] callbackURL, error in
+      self?.webAuthSession = nil
+      if let callbackURL = callbackURL {
+        result(callbackURL.absoluteString)
+      } else if let error = error {
+        result(FlutterError(code: "AUTH_ERROR", message: error.localizedDescription, details: nil))
+      } else {
+        result(nil)
+      }
+    }
+    session.presentationContextProvider = self
+    session.prefersEphemeralWebBrowserSession = false
+    webAuthSession = session
+    session.start()
+  }
+
+  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    if let win = scenes.flatMap({ $0.windows }).first(where: { $0.isKeyWindow }) {
+      return win
+    }
+    return ASPresentationAnchor()
+  }
+
+  private func scheduleNotifications(
+    items: [[String: Any]],
+    result: @escaping FlutterResult
+  ) {
+    let center = UNUserNotificationCenter.current()
+    center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+      guard granted else {
+        DispatchQueue.main.async { result(false) }
+        return
+      }
+      let ids = items.compactMap { item -> String? in
+        guard let key = item["key"] as? String else { return nil }
+        return "sakinah_prayer_\(key)"
+      }
+      center.removePendingNotificationRequests(withIdentifiers: ids)
+
+      for item in items {
+        guard let key = item["key"] as? String,
+              let title = item["title"] as? String,
+              let body = item["body"] as? String,
+              let hour = item["hour"] as? Int,
+              let minute = item["minute"] as? Int
+        else { continue }
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+
+        var comps = DateComponents()
+        comps.hour = hour
+        comps.minute = minute
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
+        let req = UNNotificationRequest(
+          identifier: "sakinah_prayer_\(key)",
+          content: content,
+          trigger: trigger
+        )
+        center.add(req)
+      }
+      DispatchQueue.main.async { result(true) }
+    }
+  }
+
+  private func shareText(text: String, result: @escaping FlutterResult) {
+    guard let presenter = topViewController(), !text.isEmpty else {
+      result(false)
+      return
+    }
+    let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    if let popover = activity.popoverPresentationController {
+      popover.sourceView = presenter.view
+      popover.sourceRect = CGRect(
+        x: presenter.view.bounds.midX,
+        y: presenter.view.bounds.midY,
+        width: 0,
+        height: 0
+      )
+    }
+    presenter.present(activity, animated: true)
+    result(true)
+  }
+}
+
+final class SakinahCompassStreamHandler: NSObject, FlutterStreamHandler, CLLocationManagerDelegate {
+  private let locationManager = CLLocationManager()
+  private var eventSink: FlutterEventSink?
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    self.eventSink = events
+    locationManager.delegate = self
+    if CLLocationManager.headingAvailable() {
+      locationManager.headingFilter = 2
+      locationManager.startUpdatingHeading()
+    }
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    locationManager.stopUpdatingHeading()
+    eventSink = nil
+    return nil
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+    let deg = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+    eventSink?(deg)
+  }
+}

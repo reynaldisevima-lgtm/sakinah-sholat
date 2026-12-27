@@ -1,0 +1,213 @@
+# ==============================================================================
+# SHIPBRICK-Compatible GitHub Actions Workflow (Flutter Android APK & iOS IPA)
+# Project : Sakinah (com.sakinah.sakinah_sholat / com.sakinah.sakinahSholat)
+# Outputs :
+#   1. Sakinah-Android-APK (HP & Tablet Android — langsung install .apk)
+#   2. Sakinah-iOS-Sideload-IPA (iPhone/iPad — Sideloadly / AltStore / SideStore)
+#   3. TestFlight / App Store signed IPA (opsional via workflow_dispatch)
+# ==============================================================================
+
+name: ShipBrick Release (Sakinah Android & iOS)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      distribution_mode:
+        description: "Mode build"
+        required: true
+        type: choice
+        default: "android_and_ios_sideload"
+        options:
+          - android_and_ios_sideload
+          - android_apk_only
+          - sideload_unsigned
+          - testflight_or_appstore
+      version_name:
+        description: "Release version name (contoh: 1.0.0)"
+        required: false
+        default: "1.0.0"
+      build_number:
+        description: "Build number (contoh: 2)"
+        required: false
+        default: "2"
+      ios_target:
+        description: "Target Fastlane iOS (khusus testflight_or_appstore)"
+        required: false
+        type: choice
+        default: "testflight_internal"
+        options:
+          - testflight_internal
+          - testflight_external
+          - app_store_review
+
+env:
+  APP_VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+  APP_BUILD_NUMBER: ${{ github.event.inputs.build_number || github.run_number }}
+  IOS_DISTRIBUTION_TARGET: ${{ github.event.inputs.ios_target || 'testflight_internal' }}
+
+jobs:
+  build_android_apk:
+    name: Build Android APK (HP & Tablet Android)
+    if: github.event_name == 'push' || github.event.inputs.distribution_mode == 'android_and_ios_sideload' || github.event.inputs.distribution_mode == 'android_apk_only'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install dependencies & quality gates
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build Android Release APK
+        run: |
+          flutter build apk --release \
+            --build-name="$APP_VERSION_NAME" \
+            --build-number="$APP_BUILD_NUMBER"
+          mkdir -p build/android-release
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            "build/android-release/Sakinah-v${APP_VERSION_NAME}+${APP_BUILD_NUMBER}.apk"
+          ls -lh build/android-release/*.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sakinah-Android-APK
+          path: build/android-release/*.apk
+          retention-days: 30
+
+  build_ios_sideload_unsigned:
+    name: Build iOS Unsigned IPA (Sideload Gratis)
+    if: github.event_name == 'push' || github.event.inputs.distribution_mode == 'android_and_ios_sideload' || github.event.inputs.distribution_mode == 'sideload_unsigned'
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install dependencies & quality gates
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build iOS Release (No Codesign)
+        run: |
+          flutter build ios --release --no-codesign \
+            --build-name="$APP_VERSION_NAME" \
+            --build-number="$APP_BUILD_NUMBER"
+
+      - name: Package Unsigned IPA for Sideloadly / AltStore / SideStore
+        run: |
+          mkdir -p build/sideload/Payload
+          cp -R build/ios/iphoneos/Runner.app build/sideload/Payload/Runner.app
+          cd build/sideload
+          zip -qr "Sakinah-v${APP_VERSION_NAME}+${APP_BUILD_NUMBER}-unsigned.ipa" Payload
+          ls -lh "Sakinah-v${APP_VERSION_NAME}+${APP_BUILD_NUMBER}-unsigned.ipa"
+
+      - name: Upload Unsigned IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sakinah-iOS-Sideload-IPA
+          path: build/sideload/*.ipa
+          retention-days: 30
+
+  build_and_publish_ios_appstore:
+    name: Build & Publish iOS Signed IPA (TestFlight / App Store via SHIPBRICK)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.distribution_mode == 'testflight_or_appstore'
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Install dependencies & quality gates
+        run: |
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Import Apple Signing Certificate & Provisioning Profile
+        env:
+          IOS_CERT_P12_BASE64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          IOS_CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          IOS_PROVISION_PROFILE_BASE64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
+        run: |
+          KEYCHAIN_PASS="${MACOS_KEYCHAIN_PASSWORD:-shipbrick-temp-keychain}"
+          security create-keychain -p "$KEYCHAIN_PASS" shipbrick.keychain
+          security default-keychain -s shipbrick.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASS" shipbrick.keychain
+          security set-keychain-settings -t 3600 -u shipbrick.keychain
+          echo "$IOS_CERT_P12_BASE64" | base64 --decode > /tmp/dist_cert.p12
+          security import /tmp/dist_cert.p12 -k shipbrick.keychain -P "$IOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" shipbrick.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          PROFILE_NAME="${IOS_PROFILE_NAME:-sakinah_sholat_AppStore}"
+          echo "$IOS_PROVISION_PROFILE_BASE64" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/${PROFILE_NAME}.mobileprovision"
+          if [ -n "$APPLE_TEAM_ID" ]; then
+            sed -i '' "s/YOUR_APPLE_TEAM_ID/${APPLE_TEAM_ID}/g" ios/ExportOptions.plist
+          fi
+          if [ -n "$IOS_PROFILE_NAME" ]; then
+            sed -i '' "s/sakinah_sholat_AppStore/${IOS_PROFILE_NAME}/g" ios/ExportOptions.plist
+          fi
+
+      - name: Build Signed iOS IPA
+        run: |
+          flutter build ipa --release \
+            --build-name="$APP_VERSION_NAME" \
+            --build-number="$APP_BUILD_NUMBER" \
+            --export-options-plist=ios/ExportOptions.plist
+
+      - name: Upload Signed IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sakinah-iOS-Signed-IPA
+          path: build/ios/ipa/*.ipa
+          retention-days: 14
+
+      - name: Upload to TestFlight / App Store via Fastlane
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          gem install fastlane --no-document
+          echo "$ASC_KEY_P8_BASE64" | base64 --decode > ios/fastlane/AuthKey.p8
+          cd ios && fastlane deploy_app_store
+          rm -f fastlane/AuthKey.p8
+
+      - name: Cleanup Keychain
+        if: always()
+        run: |
+          rm -f /tmp/dist_cert.p12
+          security delete-keychain shipbrick.keychain || true
