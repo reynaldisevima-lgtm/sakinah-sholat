@@ -25,6 +25,7 @@ import {
   FEATURED_SURAHS,
   INDONESIAN_CITIES,
   MAHFUDZOT_QUOTES,
+  MAKKAH_LIVE_STREAMS,
   MOODS,
   PRAYERS,
   QURAN_QUOTES,
@@ -36,6 +37,13 @@ import {
   getLocalDateKey,
   hhmmToMinutes,
 } from './quran-data.js';
+
+const makkahBgImg = new Image();
+makkahBgImg.crossOrigin = 'anonymous';
+makkahBgImg.src = '/makkah-live.jpg';
+makkahBgImg.onload = () => {
+  if (typeof renderWallpaperCanvas === 'function') renderWallpaperCanvas();
+};
 
 const standaloneUrl = new URL(window.location.href);
 if (standaloneUrl.hostname === '127.0.0.1') {
@@ -701,90 +709,125 @@ function renderWallpaperCanvas() {
   const theme = WALLPAPER_THEMES.find((t) => t.id === state.wallpaperThemeId) || WALLPAPER_THEMES[0];
   const quote = QURAN_QUOTES.find((q) => q.id === state.wallpaperQuoteId) || QURAN_QUOTES[0];
 
-  const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, theme.bgTop);
-  grad.addColorStop(1, theme.bgBottom);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, W, H);
+  const hasPhoto = Boolean(theme.bgImage && makkahBgImg.complete && makkahBgImg.naturalWidth > 0);
+  if (hasPhoto) {
+    // Draw 9:16 Masjidil Haram Ka'bah cover-fit
+    const imgRatio = makkahBgImg.naturalWidth / makkahBgImg.naturalHeight;
+    const canvasRatio = W / H;
+    let dw = W;
+    let dh = H;
+    let dx = 0;
+    let dy = 0;
+    if (imgRatio > canvasRatio) {
+      dh = H;
+      dw = H * imgRatio;
+      dx = (W - dw) / 2;
+    } else {
+      dw = W;
+      dh = W / imgRatio;
+      dy = (H - dh) / 2;
+    }
+    ctx.drawImage(makkahBgImg, dx, dy, dw, dh);
 
-  // Subtle mosque arch ornament
+    // Cinematic starry sky top gradient & bottom schedule vignette leaving Ka'bah clear
+    const scrim = ctx.createLinearGradient(0, 0, 0, H);
+    scrim.addColorStop(0, 'rgba(4, 15, 22, 0.72)');
+    scrim.addColorStop(0.38, 'rgba(4, 15, 22, 0.34)');
+    scrim.addColorStop(0.66, 'rgba(4, 15, 22, 0.08)');
+    scrim.addColorStop(1, 'rgba(4, 15, 22, 0.84)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, theme.bgTop);
+    grad.addColorStop(1, theme.bgBottom);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Subtle gold frame
   ctx.strokeStyle = theme.accent;
-  ctx.globalAlpha = 0.25;
+  ctx.globalAlpha = 0.28;
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.roundRect(56, 56, W - 112, H - 112, 64);
   ctx.stroke();
   ctx.globalAlpha = 1;
 
-  // Lock screen safe top spacing (leave space for OS clock)
   ctx.textAlign = 'center';
   if (state.wpShowDate) {
     ctx.fillStyle = theme.accent;
     ctx.font = 'bold 34px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(
-      `☪ SAKINAH • ${state.city.name.toUpperCase()}`,
+      hasPhoto
+        ? `🕋 LIVE MAKKAH • ${state.city.name.toUpperCase()}`
+        : `☪ SAKINAH • ${state.city.name.toUpperCase()}`,
       W / 2,
-      460,
+      hasPhoto ? 245 : 460,
     );
     ctx.fillStyle = theme.subtext;
     ctx.font = '600 28px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(
       state.hijriDate || new Date().toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }),
       W / 2,
-      512,
+      hasPhoto ? 295 : 512,
     );
   }
 
-  // Quote panel
+  // Quote panel (placed cleanly in upper night sky on Live Makkah so Ka'bah shines below!)
+  const qTop = hasPhoto ? 345 : 620;
+  const qHeight = hasPhoto ? 660 : 860;
   ctx.fillStyle = theme.cardBg;
   ctx.beginPath();
-  ctx.roundRect(84, 620, W - 168, 860, 44);
+  ctx.roundRect(84, qTop, W - 168, qHeight, 44);
   ctx.fill();
 
-  let cursorY = 760;
+  let cursorY = qTop + 120;
   if (state.wpShowArabic) {
     ctx.fillStyle = theme.text;
-    ctx.font = '62px "Amiri", serif';
-    cursorY = wrapCanvasText(ctx, quote.arabic, W / 2, cursorY, W - 250, 102, 4) + 34;
+    ctx.font = hasPhoto ? '56px "Amiri", serif' : '62px "Amiri", serif';
+    cursorY = wrapCanvasText(ctx, quote.arabic, W / 2, cursorY, W - 250, hasPhoto ? 92 : 102, 3) + 28;
   }
 
   ctx.fillStyle = theme.subtext;
-  ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
-  cursorY = wrapCanvasText(ctx, `"${quote.translation}"`, W / 2, cursorY, W - 260, 56, 5) + 26;
+  ctx.font = hasPhoto ? '600 32px "Plus Jakarta Sans", sans-serif' : '600 36px "Plus Jakarta Sans", sans-serif';
+  cursorY = wrapCanvasText(ctx, `"${quote.translation}"`, W / 2, cursorY, W - 260, hasPhoto ? 48 : 56, 4) + 22;
 
   ctx.fillStyle = theme.accent;
-  ctx.font = '800 34px "Plus Jakarta Sans", sans-serif';
-  ctx.fillText(`— QS. ${quote.surah}: ${quote.ayahNumber} —`, W / 2, Math.min(cursorY, 1410));
+  ctx.font = '800 32px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(`— QS. ${quote.surah}: ${quote.ayahNumber} —`, W / 2, Math.min(cursorY, qTop + qHeight - 48));
 
   // Prayer Schedule Strip at bottom
   if (state.wpShowSchedule) {
-    ctx.fillStyle = theme.cardBg;
+    const sTop = hasPhoto ? 1825 : 1580;
+    const sHeight = hasPhoto ? 390 : 450;
+    ctx.fillStyle = hasPhoto ? 'rgba(4, 15, 22, 0.74)' : theme.cardBg;
     ctx.beginPath();
-    ctx.roundRect(84, 1580, W - 168, 450, 40);
+    ctx.roundRect(84, sTop, W - 168, sHeight, 40);
     ctx.fill();
 
     ctx.fillStyle = theme.accent;
-    ctx.font = '800 30px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('JADWAL SHOLAT HARI INI', W / 2, 1656);
+    ctx.font = '800 28px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText('JADWAL SHOLAT HARI INI', W / 2, sTop + 72);
 
     const colW = (W - 220) / 5;
     PRAYERS.forEach((p, i) => {
       const cx = 110 + colW * i + colW / 2;
       ctx.fillStyle = theme.subtext;
-      ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(p.label, cx, 1760);
+      ctx.font = '700 26px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(p.label, cx, sTop + 165);
 
       ctx.fillStyle = theme.text;
-      ctx.font = '800 40px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(state.prayerTimes[p.key], cx, 1835);
+      ctx.font = '800 38px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(state.prayerTimes[p.key], cx, sTop + 235);
     });
 
     ctx.fillStyle = theme.subtext;
-    ctx.font = '600 26px "Plus Jakarta Sans", sans-serif';
+    ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(
       `Imsak ${state.prayerTimes.imsak}  •  Terbit ${state.prayerTimes.terbit}  •  Dhuha ${state.prayerTimes.dhuha}`,
       W / 2,
-      1955,
+      sTop + sHeight - 48,
     );
   }
 }
@@ -1518,12 +1561,81 @@ function bindEvents() {
   ['zakatIncomeInput', 'zakatBonusInput', 'zakatDebtInput'].forEach((id) =>
     $(id).addEventListener('input', renderKiblatTasbihZakat),
   );
+
+  // Live Makkah 24/7 Fullscreen Wallpaper Mode
+  const streamSel = $('makkahStreamSelect');
+  for (const s of MAKKAH_LIVE_STREAMS) {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = s.label;
+    streamSel.appendChild(opt);
+  }
+
+  function applyMakkahStream(streamId) {
+    const found = MAKKAH_LIVE_STREAMS.find((s) => s.id === streamId) || MAKKAH_LIVE_STREAMS[0];
+    const iframe = $('liveMakkahIframe');
+    $('openMakkahYoutubeLink').href = found.watchUrl;
+    if (found.embedUrl) {
+      iframe.src = found.embedUrl;
+      iframe.classList.remove('hidden');
+    } else {
+      iframe.src = '';
+      iframe.classList.add('hidden');
+    }
+  }
+
+  function openLiveMakkahMode() {
+    const q = QURAN_QUOTES.find((x) => x.id === state.wallpaperQuoteId) || QURAN_QUOTES[0];
+    $('liveMakkahArabic').textContent = q.arabic;
+    $('liveMakkahTrans').textContent = `"${q.translation}"`;
+    $('liveMakkahRef').textContent = `QS. ${q.surah}: ${q.ayahNumber}`;
+    applyMakkahStream(streamSel.value || MAKKAH_LIVE_STREAMS[0].id);
+    $('liveMakkahOverlay').classList.remove('hidden');
+  }
+
+  function closeLiveMakkahMode() {
+    $('liveMakkahOverlay').classList.add('hidden');
+    $('liveMakkahIframe').src = '';
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  }
+
+  $('openLiveMakkahHeroBtn').addEventListener('click', openLiveMakkahMode);
+  $('openLiveMakkahWpBtn').addEventListener('click', openLiveMakkahMode);
+  $('closeLiveMakkahBtn').addEventListener('click', closeLiveMakkahMode);
+  streamSel.addEventListener('change', (e) => applyMakkahStream(e.target.value));
+  $('makkahFullscreenBtn').addEventListener('click', () => {
+    const el = $('liveMakkahOverlay');
+    if (!document.fullscreenElement && el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    } else if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+  });
+}
+
+function updateMakkahClockOverlay() {
+  const overlay = $('liveMakkahOverlay');
+  if (!overlay || overlay.classList.contains('hidden')) return;
+  const now = new Date();
+  const makkahStr = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Riyadh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(now);
+  $('makkahClockBadge').textContent = `Waktu Makkah: ${makkahStr} AST`;
+  const { next } = getCurrentAndNextPrayer();
+  $('liveMakkahCountdown').textContent = `Menuju Sholat ${next.label} (${state.city.name}) • ${formatCountdown(next.diffSecs)}`;
 }
 
 bindEvents();
 await loadPrayerTimes();
 setInterval(() => {
   checkLockScreenAndAlerts();
+  updateMakkahClockOverlay();
   if (state.tilawahRunning) {
     state.tilawahSeconds += 1;
     const mm = String(Math.floor(state.tilawahSeconds / 60)).padStart(2, '0');

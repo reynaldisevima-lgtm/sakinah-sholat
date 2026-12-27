@@ -54,7 +54,8 @@
             </label>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
               <button id="previewLockBtn" class="btn btn-gold" type="button">🔒 Uji Layar Kunci</button>
-              <button id="quickWallpaperBtn" class="btn btn-lime" type="button">🎨 Buat Wallpaper</button>
+              <button id="openLiveMakkahHeroBtn" class="btn btn-lime" type="button">🕋 Live Makkah 24/7</button>
+              <button id="quickWallpaperBtn" class="btn btn-outline" type="button">🎨 Wallpaper</button>
             </div>
           </div>
         </div>
@@ -127,10 +128,11 @@
             </div>
             <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px;">
               <button id="downloadWallpaperBtn" class="btn btn-lime" type="button">⬇ Unduh Wallpaper HD (PNG)</button>
+              <button id="openLiveMakkahWpBtn" class="btn btn-gold" type="button">🕋 Mode Live Makkah 24/7</button>
               <button id="shuffleWallpaperQuoteBtn" class="btn btn-outline" type="button">🔀 Ganti Ayat</button>
             </div>
             <p style="font-size:0.78rem;color:var(--muted);margin:10px 0 0;">
-              Di aplikasi Android Sakinah (SHIPBRICK), wallpaper ini bisa langsung dipasang 1-klik ke Home Screen / Lock Screen.
+              Di aplikasi Android Sakinah (SHIPBRICK), kamu bisa memasang <strong>Live Wallpaper Makkah</strong> bergerak langsung di Home/Lock Screen HP.
             </p>
           </div>
           <div class="card">
@@ -386,6 +388,42 @@
         <div style="display:flex;gap:10px;justify-content:flex-end;">
           <button id="closeModalBtn" class="btn btn-outline" type="button">Batal</button>
           <button id="saveModalPhotoBtn" class="btn btn-primary" type="button">Simpan Bukti</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- LIVE MAKKAH 24/7 FULLSCREEN WALLPAPER MODE -->
+    <div id="liveMakkahOverlay" class="live-makkah-overlay hidden" role="dialog" aria-modal="true">
+      <img src="/makkah-live.jpg" alt="Masjidil Haram Makkah" class="live-makkah-bg-photo" />
+      <iframe
+        id="liveMakkahIframe"
+        class="live-makkah-iframe hidden"
+        title="Siaran Langsung Masjidil Haram Makkah 24/7"
+        allow="autoplay; encrypted-media; picture-in-picture"
+        allowfullscreen
+      ></iframe>
+      <div class="live-makkah-scrim"></div>
+      <div class="live-makkah-ui">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span class="live-badge"><span class="live-dot"></span> LIVE MAKKAH • MASJIDIL HARAM</span>
+            <span id="makkahClockBadge" style="font-weight:800;font-size:0.88rem;color:#f7d88b;">Makkah --:-- AST</span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <select id="makkahStreamSelect" class="city-select" style="background:rgba(0,0,0,0.55);color:#fff;border-color:rgba(255,255,255,0.28);"></select>
+            <button id="makkahFullscreenBtn" class="btn btn-gold" type="button">⛶ Layar Penuh</button>
+            <button id="closeLiveMakkahBtn" class="btn btn-outline" style="background:rgba(0,0,0,0.55);color:#fff;border-color:rgba(255,255,255,0.28);" type="button">✕ Tutup</button>
+          </div>
+        </div>
+
+        <div style="max-width:740px;margin:0 auto;text-align:center;background:rgba(4,16,22,0.58);backdrop-filter:blur(10px);border:1px solid rgba(247,216,139,0.32);border-radius:24px;padding:20px 24px;">
+          <div id="liveMakkahCountdown" style="font-size:0.88rem;font-weight:800;color:#bef264;margin-bottom:8px;">Menuju Waktu Sholat</div>
+          <div id="liveMakkahArabic" class="arabic" style="font-size:1.7rem;color:#fff;line-height:1.85;"></div>
+          <div id="liveMakkahTrans" style="font-size:0.94rem;color:rgba(255,255,255,0.9);margin:8px 0 6px;line-height:1.55;"></div>
+          <div id="liveMakkahRef" style="font-size:0.82rem;font-weight:800;color:#f7d88b;"></div>
+          <div style="margin-top:12px;display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+            <a id="openMakkahYoutubeLink" href="https://www.youtube.com/SaudiQuranTv/streams" target="_blank" rel="noopener noreferrer" class="btn btn-outline" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.28);font-size:0.78rem;padding:7px 12px;">▶ Buka YouTube Saudi Quran TV</a>
+          </div>
         </div>
       </div>
     </div>

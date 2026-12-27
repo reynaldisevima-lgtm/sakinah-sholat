@@ -84,6 +84,38 @@ class NativeBridge {
     }
   }
 
+  /// Opens the Android Native Live Wallpaper picker pre-selected to MakkahLiveWallpaperService.
+  static Future<String?> openLiveMakkahWallpaper({
+    required String city,
+    required String quoteTranslation,
+    required String quoteRef,
+    required String scheduleLine,
+  }) async {
+    try {
+      return await _channel.invokeMethod<String>(
+        'openLiveMakkahWallpaper',
+        {
+          'city': city,
+          'quoteTranslation': quoteTranslation,
+          'quoteRef': quoteRef,
+          'scheduleLine': scheduleLine,
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Opens an external URL (such as the 24/7 Saudi Quran TV Makkah Live broadcast).
+  static Future<bool> openExternalUrl(String url) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openExternalUrl', {'url': url});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Enables or disables Android Lock Task (Screen Pinning) when Prayer Lock Screen is active.
   static Future<void> setLockTaskMode(bool enabled) async {
     try {

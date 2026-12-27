@@ -84,161 +84,192 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                 key: _wallpaperKey,
                 child: AspectRatio(
                   aspectRatio: 9 / 18.5,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(14, 22, 14, 14),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [theme.bgTop, theme.bgBottom],
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        if (s.wpShowDate)
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '☪ SAKINAH • ${s.city.name.toUpperCase()}',
-                                style: TextStyle(
-                                  color: theme.accent,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.0,
-                                ),
-                              ),
-                              if (s.hijriDate.isNotEmpty)
-                                Text(
-                                  s.hijriDate,
-                                  style: TextStyle(
-                                    color: theme.subtext,
-                                    fontSize: 8,
-                                  ),
-                                ),
-                            ],
-                          )
-                        else
-                          const SizedBox(height: 10),
-                        Flexible(
-                          child: Container(
-                            margin: const EdgeInsets.symmetric(vertical: 8),
-                            padding: const EdgeInsets.all(10),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (theme.bgAssetPath != null)
+                        Image.asset(
+                          theme.bgAssetPath!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
                             decoration: BoxDecoration(
-                              color: theme.cardBg,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: SizedBox(
-                                width: 180,
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (s.wpShowArabic) ...[
-                                      Text(
-                                        quote.arabic,
-                                        textAlign: TextAlign.center,
-                                        textDirection: TextDirection.rtl,
-                                        style: TextStyle(
-                                          color: theme.text,
-                                          fontSize: 13,
-                                          height: 1.65,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                    ],
-                                    Text(
-                                      '"${quote.translation}"',
-                                      textAlign: TextAlign.center,
-                                      maxLines: 5,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: theme.subtext,
-                                        fontSize: 9,
-                                        height: 1.4,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      quote.reference,
-                                      style: TextStyle(
-                                        color: theme.accent,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [theme.bgTop, theme.bgBottom],
                               ),
                             ),
                           ),
                         ),
-                        if (s.wpShowSchedule)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.cardBg,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'JADWAL SHOLAT HARI INI',
-                                  style: TextStyle(
-                                    color: theme.accent,
-                                    fontSize: 7.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.7,
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(14, 22, 14, 14),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: theme.bgAssetPath != null
+                                ? [
+                                    const Color(0xB8040F16),
+                                    const Color(0x38040F16),
+                                    const Color(0x14040F16),
+                                    const Color(0xD6040F16),
+                                  ]
+                                : [theme.bgTop, theme.bgBottom],
+                            stops: theme.bgAssetPath != null
+                                ? const [0.0, 0.4, 0.68, 1.0]
+                                : null,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            if (s.wpShowDate)
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    theme.bgAssetPath != null
+                                        ? 'LIVE MAKKAH • ${s.city.name.toUpperCase()}'
+                                        : '☪ SAKINAH • ${s.city.name.toUpperCase()}',
+                                    style: TextStyle(
+                                      color: theme.accent,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 1.0,
+                                    ),
                                   ),
+                                  if (s.hijriDate.isNotEmpty)
+                                    Text(
+                                      s.hijriDate,
+                                      style: TextStyle(
+                                        color: theme.subtext,
+                                        fontSize: 8,
+                                      ),
+                                    ),
+                                ],
+                              )
+                            else
+                              const SizedBox(height: 10),
+                            Flexible(
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(vertical: 8),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: theme.cardBg,
+                                  borderRadius: BorderRadius.circular(14),
                                 ),
-                                const SizedBox(height: 5),
-                                FittedBox(
+                                child: FittedBox(
                                   fit: BoxFit.scaleDown,
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceAround,
-                                    children: PrayerKey.values.map((k) {
-                                      return Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                        ),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Text(
-                                              k.label,
-                                              style: TextStyle(
-                                                color: theme.subtext,
-                                                fontSize: 7,
-                                              ),
+                                  child: SizedBox(
+                                    width: 180,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (s.wpShowArabic) ...[
+                                          Text(
+                                            quote.arabic,
+                                            textAlign: TextAlign.center,
+                                            textDirection: TextDirection.rtl,
+                                            style: TextStyle(
+                                              color: theme.text,
+                                              fontSize: 13,
+                                              height: 1.65,
                                             ),
-                                            Text(
-                                              s.prayerTimes[k] ?? '--:--',
-                                              style: TextStyle(
-                                                color: theme.text,
-                                                fontSize: 8.5,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
-                                          ],
+                                          ),
+                                          const SizedBox(height: 6),
+                                        ],
+                                        Text(
+                                          '"${quote.translation}"',
+                                          textAlign: TextAlign.center,
+                                          maxLines: 5,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: theme.subtext,
+                                            fontSize: 9,
+                                            height: 1.4,
+                                          ),
                                         ),
-                                      );
-                                    }).toList(),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          quote.reference,
+                                          style: TextStyle(
+                                            color: theme.accent,
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
-                          )
-                        else
-                          const SizedBox(height: 8),
-                      ],
-                    ),
+                            if (s.wpShowSchedule)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: theme.cardBg,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'JADWAL SHOLAT HARI INI',
+                                      style: TextStyle(
+                                        color: theme.accent,
+                                        fontSize: 7.5,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.7,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceAround,
+                                        children: PrayerKey.values.map((k) {
+                                          return Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                            ),
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  k.label,
+                                                  style: TextStyle(
+                                                    color: theme.subtext,
+                                                    fontSize: 7,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  s.prayerTimes[k] ?? '--:--',
+                                                  style: TextStyle(
+                                                    color: theme.text,
+                                                    fontSize: 8.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        }).toList(),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              const SizedBox(height: 8),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -308,6 +339,47 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                   value: s.wpShowDate,
                   onChanged: (v) => s.updateWallpaperOptions(showDate: v),
                 ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFFD6A347),
+                    foregroundColor: const Color(0xFF1F1606),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                  ),
+                  onPressed: () async {
+                    final schedLine = PrayerKey.values
+                        .map((k) => '${k.label} ${s.prayerTimes[k] ?? '--:--'}')
+                        .join(' • ');
+                    final res = await NativeBridge.openLiveMakkahWallpaper(
+                      city: s.city.name,
+                      quoteTranslation: quote.translation,
+                      quoteRef: quote.reference,
+                      scheduleLine: schedLine,
+                    );
+                    if (!context.mounted) return;
+                    final msg = res == 'opened'
+                        ? 'Pilih "Set Wallpaper" pada layar pratinjau Live Makkah Android!'
+                        : res == 'ios_photos_hint'
+                            ? 'Di iPhone, tekan "Pasang Lock Screen" di bawah untuk menyimpan Wallpaper Makkah HD ke Galeri Foto.'
+                            : 'Live Wallpaper Makkah aktif saat dijalankan di HP Android.';
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(msg)),
+                    );
+                  },
+                  icon: const Icon(Icons.auto_awesome_rounded),
+                  label: const Text(
+                    'Pasang Live Wallpaper Makkah (Bergerak)',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => NativeBridge.openExternalUrl(
+                    'https://www.youtube.com/SaudiQuranTv/streams',
+                  ),
+                  icon: const Icon(Icons.live_tv_rounded, size: 18),
+                  label: const Text('Tonton Siaran Live Makkah 24/7 (Saudi Quran TV)'),
+                ),
+                const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,

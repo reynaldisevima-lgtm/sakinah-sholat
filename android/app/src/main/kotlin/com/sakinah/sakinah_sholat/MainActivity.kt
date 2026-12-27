@@ -76,6 +76,52 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             result.success(applyDeviceWallpaper(bytes, target))
                         }
                     }
+                    "openLiveMakkahWallpaper" -> {
+                        val city = call.argument<String>("city") ?: "Jakarta"
+                        val quoteTranslation = call.argument<String>("quoteTranslation") ?: ""
+                        val quoteRef = call.argument<String>("quoteRef") ?: ""
+                        val scheduleLine = call.argument<String>("scheduleLine") ?: ""
+                        val prefs = applicationContext.getSharedPreferences("sakinah_live_wp", Context.MODE_PRIVATE)
+                        prefs.edit()
+                            .putString("city", city)
+                            .putString("quoteTranslation", quoteTranslation)
+                            .putString("quoteRef", quoteRef)
+                            .putString("scheduleLine", scheduleLine)
+                            .apply()
+                        try {
+                            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                                putExtra(
+                                    WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                                    android.content.ComponentName(
+                                        this@MainActivity,
+                                        MakkahLiveWallpaperService::class.java
+                                    )
+                                )
+                            }
+                            startActivity(intent)
+                            result.success("opened")
+                        } catch (_: Exception) {
+                            try {
+                                startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
+                                result.success("opened")
+                            } catch (_: Exception) {
+                                result.success(null)
+                            }
+                        }
+                    }
+                    "openExternalUrl" -> {
+                        val url = call.argument<String>("url") ?: ""
+                        if (url.isNotEmpty()) {
+                            try {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                result.success(true)
+                            } catch (_: Exception) {
+                                result.success(false)
+                            }
+                        } else {
+                            result.success(false)
+                        }
+                    }
                     "setLockTaskMode" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         try {

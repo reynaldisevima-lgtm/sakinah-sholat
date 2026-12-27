@@ -54,6 +54,7 @@ class WallpaperThemePreset {
   const WallpaperThemePreset({
     required this.id,
     required this.name,
+    this.bgAssetPath,
     required this.bgTop,
     required this.bgBottom,
     required this.accent,
@@ -63,6 +64,7 @@ class WallpaperThemePreset {
   });
   final String id;
   final String name;
+  final String? bgAssetPath;
   final Color bgTop;
   final Color bgBottom;
   final Color accent;
@@ -124,6 +126,17 @@ const List<Map<String, String>> adzanSoundPresets = [
 ];
 
 const List<WallpaperThemePreset> wallpaperThemes = [
+  WallpaperThemePreset(
+    id: 'live_makkah',
+    name: "Live Makkah Ka'bah",
+    bgAssetPath: 'assets/images/makkah_live.jpg',
+    bgTop: Color(0xFF06131B),
+    bgBottom: Color(0xFF102920),
+    accent: Color(0xFFF7D88B),
+    text: Colors.white,
+    subtext: Color(0xFFE8F3EE),
+    cardBg: Color(0x9E06141A),
+  ),
   WallpaperThemePreset(
     id: 'emerald_masjid',
     name: 'Emerald Masjid',

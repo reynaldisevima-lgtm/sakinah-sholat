@@ -63,7 +63,39 @@ export const ADZAN_SOUNDS = [
   { id: 'chime', label: 'Alarm Lembut Sakinah', freqs: [523.25, 659.25, 783.99, 659.25, 523.25] },
 ];
 
+export const MAKKAH_LIVE_STREAMS = [
+  {
+    id: 'saudi_quran_1',
+    label: 'Masjidil Haram (Saudi Quran TV 24/7)',
+    embedUrl: 'https://www.youtube.com/embed/qXFQhMDCHZg?autoplay=1&mute=1&playsinline=1&rel=0',
+    watchUrl: 'https://www.youtube.com/SaudiQuranTv/streams',
+  },
+  {
+    id: 'makkah_hd_2',
+    label: 'Makkah Live HD (Alternatif)',
+    embedUrl: 'https://www.youtube.com/embed/n2-RX2XhX-U?autoplay=1&mute=1&playsinline=1&rel=0',
+    watchUrl: 'https://www.youtube.com/live/n2-RX2XhX-U',
+  },
+  {
+    id: 'ambient_kabah',
+    label: 'Panorama Ka\'bah Malam (Hemat Kuota / Offline)',
+    embedUrl: '',
+    watchUrl: 'https://www.youtube.com/SaudiQuranTv/streams',
+  },
+];
+
 export const WALLPAPER_THEMES = [
+  {
+    id: 'live_makkah',
+    name: '🕋 Live Makkah Ka\'bah',
+    bgImage: '/makkah-live.jpg',
+    bgTop: '#06131b',
+    bgBottom: '#102920',
+    accent: '#f7d88b',
+    text: '#ffffff',
+    subtext: '#e8f3ee',
+    cardBg: 'rgba(6, 20, 26, 0.62)',
+  },
   {
     id: 'emerald_masjid',
     name: 'Emerald Masjid',

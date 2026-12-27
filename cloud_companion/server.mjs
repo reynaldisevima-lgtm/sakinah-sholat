@@ -19,6 +19,8 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
 };
 
 async function serveFile(res, relativePath) {
@@ -29,7 +31,7 @@ async function serveFile(res, relativePath) {
   const content = await fs.readFile(fullPath);
   res.writeHead(200, {
     'Content-Type': contentType,
-    'Cache-Control': 'no-cache',
+    'Cache-Control': ext === '.jpg' ? 'public, max-age=86400' : 'no-cache',
   });
   res.end(content);
 }
@@ -63,7 +65,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (url.pathname === '/quran-data.js' || url.pathname === '/app.js' || url.pathname === '/styles.css') {
+    if (
+      url.pathname === '/quran-data.js' ||
+      url.pathname === '/app.js' ||
+      url.pathname === '/styles.css' ||
+      url.pathname === '/makkah-live.jpg'
+    ) {
       await serveFile(res, url.pathname.slice(1));
       return;
     }

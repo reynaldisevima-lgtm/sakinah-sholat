@@ -76,6 +76,16 @@ final class SakinahNativeBridge: NSObject,
       } else {
         result(nil)
       }
+    case "openLiveMakkahWallpaper":
+      result("ios_photos_hint")
+    case "openExternalUrl":
+      let args = call.arguments as? [String: Any]
+      if let urlStr = args?["url"] as? String, let url = URL(string: urlStr) {
+        UIApplication.shared.open(url)
+        result(true)
+      } else {
+        result(false)
+      }
     case "shareText":
       let args = call.arguments as? [String: Any]
       let text = args?["text"] as? String ?? ""
