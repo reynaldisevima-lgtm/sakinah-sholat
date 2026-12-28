@@ -54,6 +54,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private var pendingLocationResult: MethodChannel.Result? = null
     private var compassSink: EventChannel.EventSink? = null
     private var sensorManager: SensorManager? = null
+    private var strictPrayerLockActive: Boolean = false
+    private var isPickingPhoto: Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -89,6 +91,75 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             result.success(null)
                         } else {
                             result.success(applyDeviceWallpaper(bytes, target))
+                        }
+                    }
+                    "syncWallpaperConfig" -> {
+                        val prefs = applicationContext.getSharedPreferences("sakinah_live_wp", Context.MODE_PRIVATE)
+                        val editor = prefs.edit()
+                        call.argument<String>("themeId")?.let { editor.putString("themeId", it) }
+                        call.argument<Number>("bgTop")?.let { editor.putInt("bgTop", it.toInt()) }
+                        call.argument<Number>("bgBottom")?.let { editor.putInt("bgBottom", it.toInt()) }
+                        call.argument<Number>("accentColor")?.let { editor.putInt("accentColor", it.toInt()) }
+                        call.argument<Number>("textColor")?.let { editor.putInt("textColor", it.toInt()) }
+                        call.argument<Number>("subtextColor")?.let { editor.putInt("subtextColor", it.toInt()) }
+                        call.argument<Number>("cardBgColor")?.let { editor.putInt("cardBgColor", it.toInt()) }
+                        call.argument<String>("city")?.let { editor.putString("city", it) }
+                        call.argument<String>("hijriDate")?.let { editor.putString("hijriDate", it) }
+                        call.argument<String>("quoteArabic")?.let { editor.putString("quoteArabic", it) }
+                        call.argument<String>("quoteTranslation")?.let { editor.putString("quoteTranslation", it) }
+                        call.argument<String>("quoteRef")?.let { editor.putString("quoteRef", it) }
+                        call.argument<String>("scheduleLine")?.let { editor.putString("scheduleLine", it) }
+                        call.argument<Boolean>("showArabic")?.let { editor.putBoolean("showArabic", it) }
+                        call.argument<Boolean>("showDate")?.let { editor.putBoolean("showDate", it) }
+                        call.argument<Boolean>("showSchedule")?.let { editor.putBoolean("showSchedule", it) }
+                        editor.apply()
+                        result.success(true)
+                    }
+                    "openAndroidScreensaverSettings" -> {
+                        try {
+                            startActivity(Intent(Settings.ACTION_DREAM_SETTINGS))
+                            result.success("opened")
+                        } catch (_: Exception) {
+                            try {
+                                startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+                                result.success("opened")
+                            } catch (_: Exception) {
+                                result.success(null)
+                            }
+                        }
+                    }
+                    "setKeepScreenOn" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        runOnUiThread {
+                            if (enabled) {
+                                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            } else {
+                                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                        }
+                        result.success(true)
+                    }
+                    "hasOverlayPermission" -> {
+                        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                            Settings.canDrawOverlays(this@MainActivity)
+                        result.success(granted)
+                    }
+                    "requestOverlayPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                            !Settings.canDrawOverlays(this@MainActivity)
+                        ) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                                startActivity(intent)
+                                result.success(true)
+                            } catch (_: Exception) {
+                                result.success(false)
+                            }
+                        } else {
+                            result.success(true)
                         }
                     }
                     "openLiveMakkahWallpaper" -> {
@@ -139,8 +210,13 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     }
                     "setLockTaskMode" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
+                        strictPrayerLockActive = enabled
                         try {
-                            if (enabled) startLockTask() else stopLockTask()
+                            if (enabled && !isPickingPhoto) {
+                                startLockTask()
+                            } else {
+                                stopLockTask()
+                            }
                         } catch (_: Exception) {}
                         result.success(null)
                     }
@@ -253,7 +329,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             result.success(null)
             return
         }
-        // Release screen pinning so Android allows opening the Camera / Gallery activity.
+        // Temporarily pause screen pinning & relaunch guard so Android allows opening Camera/Gallery.
+        isPickingPhoto = true
         try {
             stopLockTask()
         } catch (_: Exception) {}
@@ -278,9 +355,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, reqCamera)
         } catch (_: SecurityException) {
+            isPickingPhoto = false
             pendingPhotoResult?.success("error:camera_permission_denied")
             pendingPhotoResult = null
         } catch (_: Exception) {
+            isPickingPhoto = false
             pendingPhotoResult?.success("error:camera_unavailable")
             pendingPhotoResult = null
         }
@@ -298,6 +377,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 reqGallery
             )
         } catch (_: Exception) {
+            isPickingPhoto = false
             pendingPhotoResult?.success("error:gallery_unavailable")
             pendingPhotoResult = null
         }
@@ -315,6 +395,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             if (granted) {
                 startCameraCaptureIntent()
             } else {
+                isPickingPhoto = false
                 pendingPhotoResult?.success("error:camera_permission_denied")
                 pendingPhotoResult = null
             }
@@ -477,14 +558,48 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         }
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (strictPrayerLockActive && !isPickingPhoto) {
+            val canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                Settings.canDrawOverlays(this)
+            if (canOverlay) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (strictPrayerLockActive && !isPickingPhoto && !isFinishing) {
+                        try {
+                            val relaunch = Intent(applicationContext, MainActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                )
+                            }
+                            applicationContext.startActivity(relaunch)
+                        } catch (_: Exception) {}
+                    }
+                }, 260)
+            }
+        }
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == reqCamera || requestCode == reqGallery) {
+            isPickingPhoto = false
             val callback = pendingPhotoResult
             pendingPhotoResult = null
             if (resultCode != Activity.RESULT_OK || data == null) {
                 callback?.success(null)
+                if (strictPrayerLockActive) {
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        if (strictPrayerLockActive && !isPickingPhoto) {
+                            try {
+                                startLockTask()
+                            } catch (_: Exception) {}
+                        }
+                    }, 350)
+                }
                 return
             }
             val bitmap: Bitmap? = if (requestCode == reqCamera) {

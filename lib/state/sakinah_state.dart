@@ -27,6 +27,12 @@ class SakinahState extends ChangeNotifier {
   static const _kAutoLocationKey = 'sakinah_auto_location';
   static const _kDarkModeKey = 'sakinah_dark_mode';
   static const _kLockEnabledKey = 'sakinah_lock_enabled';
+  static const _kLockOnboardedKey = 'sakinah_lock_onboarded';
+  static const _kWpThemeKey = 'sakinah_wp_theme';
+  static const _kWpQuoteKey = 'sakinah_wp_quote';
+  static const _kWpShowScheduleKey = 'sakinah_wp_show_schedule';
+  static const _kWpShowDateKey = 'sakinah_wp_show_date';
+  static const _kWpShowArabicKey = 'sakinah_wp_show_arabic';
   static const _kAlarmEnabledKey = 'sakinah_alarm_enabled';
   static const _kAdzanSoundKey = 'sakinah_adzan_sound';
   static const _kReminderMinsKey = 'sakinah_reminder_mins';
@@ -38,6 +44,7 @@ class SakinahState extends ChangeNotifier {
   static const _kSessionKey = 'sakinah_cloud_session';
 
   bool darkMode = false;
+  bool lockOnboardingShown = true;
   bool autoLocationEnabled = true;
   bool isDetectingLocation = false;
   String locationModeLabel = 'GPS Otomatis';
@@ -171,6 +178,7 @@ class SakinahState extends ChangeNotifier {
 
   bool get shouldShowPrayerLock {
     if (forcePreviewLock) return true;
+    if (!lockOnboardingShown) return false;
     if (!lockScreenEnabled) return false;
     final active = currentActivePrayer;
     if (active == null) return false;
@@ -275,6 +283,12 @@ class SakinahState extends ChangeNotifier {
       }
     }
     lockScreenEnabled = prefs.getBool(_kLockEnabledKey) ?? true;
+    lockOnboardingShown = prefs.getBool(_kLockOnboardedKey) ?? false;
+    wallpaperThemeId = prefs.getString(_kWpThemeKey) ?? wallpaperThemes.first.id;
+    wallpaperQuoteId = prefs.getString(_kWpQuoteKey) ?? quranQuotes.first.id;
+    wpShowSchedule = prefs.getBool(_kWpShowScheduleKey) ?? true;
+    wpShowDate = prefs.getBool(_kWpShowDateKey) ?? true;
+    wpShowArabic = prefs.getBool(_kWpShowArabicKey) ?? true;
     alarmEnabled = prefs.getBool(_kAlarmEnabledKey) ?? true;
     selectedAdzanSound =
         prefs.getString(_kAdzanSoundKey) ?? adzanSoundPresets.first['id']!;
@@ -323,6 +337,12 @@ class SakinahState extends ChangeNotifier {
     await prefs.setString(_kCityKey, city.name);
     await prefs.setString(_kCityJsonKey, jsonEncode(city.toJson()));
     await prefs.setBool(_kLockEnabledKey, lockScreenEnabled);
+    await prefs.setBool(_kLockOnboardedKey, lockOnboardingShown);
+    await prefs.setString(_kWpThemeKey, wallpaperThemeId);
+    await prefs.setString(_kWpQuoteKey, wallpaperQuoteId);
+    await prefs.setBool(_kWpShowScheduleKey, wpShowSchedule);
+    await prefs.setBool(_kWpShowDateKey, wpShowDate);
+    await prefs.setBool(_kWpShowArabicKey, wpShowArabic);
     await prefs.setBool(_kAlarmEnabledKey, alarmEnabled);
     await prefs.setString(_kAdzanSoundKey, selectedAdzanSound);
     await prefs.setInt(_kReminderMinsKey, reminderMinutesBefore);
@@ -350,6 +370,51 @@ class SakinahState extends ChangeNotifier {
     await _persistLocal();
   }
 
+  Future<void> completeLockOnboarding({required bool enableLock}) async {
+    lockOnboardingShown = true;
+    lockScreenEnabled = enableLock;
+    if (!enableLock) {
+      forcePreviewLock = false;
+      await NativeBridge.setLockTaskMode(false);
+    }
+    notifyListeners();
+    await _persistLocal();
+    await _syncSettingsIfSignedIn();
+  }
+
+  Future<void> requestStrictLockOverlayIfNeeded() async {
+    final granted = await NativeBridge.hasOverlayPermission();
+    if (!granted) {
+      await NativeBridge.requestOverlayPermission();
+    }
+  }
+
+  Future<void> syncNativeWallpaperAndScreensaver() async {
+    final theme = activeWallpaperTheme;
+    final quote = activeWallpaperQuote;
+    final scheduleLine = PrayerKey.values
+        .map((k) => '${k.label} ${prayerTimes[k] ?? '--:--'}')
+        .join(' • ');
+    await NativeBridge.syncWallpaperConfig({
+      'themeId': theme.id,
+      'bgTop': theme.bgTop.toARGB32(),
+      'bgBottom': theme.bgBottom.toARGB32(),
+      'accentColor': theme.accent.toARGB32(),
+      'textColor': theme.text.toARGB32(),
+      'subtextColor': theme.subtext.toARGB32(),
+      'cardBgColor': theme.cardBg.toARGB32(),
+      'city': city.name,
+      'hijriDate': hijriDate,
+      'quoteArabic': quote.arabic,
+      'quoteTranslation': quote.translation,
+      'quoteRef': quote.reference,
+      'scheduleLine': scheduleLine,
+      'showArabic': wpShowArabic,
+      'showDate': wpShowDate,
+      'showSchedule': wpShowSchedule,
+    });
+  }
+
   Future<void> refreshPrayerTimes() async {
     final result = await PrayerCalculator.fetchForCity(now, city);
     prayerTimes = result.times;
@@ -361,6 +426,7 @@ class SakinahState extends ChangeNotifier {
     hijriDate = result.hijriDate;
     notifyListeners();
     await scheduleLocalNotifications();
+    await syncNativeWallpaperAndScreensaver();
   }
 
   Future<bool> scheduleLocalNotifications() async {
@@ -432,11 +498,15 @@ class SakinahState extends ChangeNotifier {
   void setWallpaperTheme(String themeId) {
     wallpaperThemeId = themeId;
     notifyListeners();
+    unawaited(_persistLocal());
+    unawaited(syncNativeWallpaperAndScreensaver());
   }
 
   void setWallpaperQuote(String quoteId) {
     wallpaperQuoteId = quoteId;
     notifyListeners();
+    unawaited(_persistLocal());
+    unawaited(syncNativeWallpaperAndScreensaver());
   }
 
   void updateWallpaperOptions({
@@ -448,6 +518,8 @@ class SakinahState extends ChangeNotifier {
     if (showDate != null) wpShowDate = showDate;
     if (showArabic != null) wpShowArabic = showArabic;
     notifyListeners();
+    unawaited(_persistLocal());
+    unawaited(syncNativeWallpaperAndScreensaver());
   }
 
   Future<void> toggleSunnahHabit(String id) async {

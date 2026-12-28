@@ -22,6 +22,18 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
   String? _errorMsg;
   bool _showSettingsButton = false;
 
+  @override
+  void initState() {
+    super.initState();
+    NativeBridge.setLockTaskMode(true);
+  }
+
+  @override
+  void dispose() {
+    NativeBridge.setLockTaskMode(false);
+    super.dispose();
+  }
+
   Future<void> _pickPhoto(String source) async {
     setState(() {
       _busy = true;

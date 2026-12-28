@@ -90,6 +90,21 @@ final class SakinahNativeBridge: NSObject,
       }
     case "openLiveMakkahWallpaper":
       result("ios_photos_hint")
+    case "syncWallpaperConfig":
+      result(true)
+    case "openAndroidScreensaverSettings":
+      result("ios_in_app_screensaver")
+    case "setKeepScreenOn":
+      let args = call.arguments as? [String: Any]
+      let enabled = args?["enabled"] as? Bool ?? false
+      DispatchQueue.main.async {
+        UIApplication.shared.isIdleTimerDisabled = enabled
+      }
+      result(true)
+    case "hasOverlayPermission":
+      result(false)
+    case "requestOverlayPermission":
+      result(false)
     case "openAppSettings":
       if let url = URL(string: UIApplication.openSettingsURLString) {
         UIApplication.shared.open(url)

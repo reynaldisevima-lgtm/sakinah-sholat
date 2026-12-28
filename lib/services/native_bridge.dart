@@ -139,6 +139,58 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  /// Syncs active Wallpaper Studio theme, quote, toggles, and schedule to Android Live Wallpaper & Screensaver.
+  static Future<bool> syncWallpaperConfig(Map<String, dynamic> config) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('syncWallpaperConfig', config);
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens Android System Screen Saver (DreamService) settings so user can select Sakinah Screensaver.
+  static Future<String?> openAndroidScreensaverSettings() async {
+    try {
+      return await _channel.invokeMethod<String>('openAndroidScreensaverSettings');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Keeps screen awake during full-screen Screensaver / StandBy mode (Android FLAG_KEEP_SCREEN_ON / iOS isIdleTimerDisabled).
+  static Future<bool> setKeepScreenOn(bool enabled) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'setKeepScreenOn',
+        {'enabled': enabled},
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Checks whether Android "Display over other apps" permission is granted for strict anti-close prayer lock.
+  static Future<bool> hasOverlayPermission() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('hasOverlayPermission');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens Android "Display over other apps" settings screen for Sakinah.
+  static Future<bool> requestOverlayPermission() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('requestOverlayPermission');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens OS App Settings screen so user can grant Camera / Photos / Notification permissions.
   static Future<bool> openAppSettings() async {
     try {

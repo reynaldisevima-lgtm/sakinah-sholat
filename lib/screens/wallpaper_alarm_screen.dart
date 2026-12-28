@@ -9,6 +9,7 @@ import '../models/sakinah_models.dart';
 import '../services/native_bridge.dart';
 import '../state/sakinah_state.dart';
 import 'live_makkah_screen.dart';
+import 'screensaver_screen.dart';
 
 class WallpaperAlarmScreen extends StatefulWidget {
   const WallpaperAlarmScreen({super.key, required this.state});
@@ -347,6 +348,12 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  title: const Text('Tampilkan Teks Arab Ayat'),
+                  value: s.wpShowArabic,
+                  onChanged: (v) => s.updateWallpaperOptions(showArabic: v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
                   title: const Text('Tampilkan Jadwal Sholat 5 Waktu'),
                   value: s.wpShowSchedule,
                   onChanged: (v) => s.updateWallpaperOptions(showSchedule: v),
@@ -365,6 +372,7 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     onPressed: () async {
+                      await s.syncNativeWallpaperAndScreensaver();
                       final schedLine = PrayerKey.values
                           .map((k) => '${k.label} ${s.prayerTimes[k] ?? '--:--'}')
                           .join(' • ');
@@ -389,7 +397,48 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF114232),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () async {
+                      await s.syncNativeWallpaperAndScreensaver();
+                      final res = await NativeBridge.openAndroidScreensaverSettings();
+                      if (!context.mounted) return;
+                      final msg = res == 'opened'
+                          ? 'Pilih "Sakinah Screensaver" di Pengaturan Penghemat Layar Android/Tablet! Tampilan otomatis mengikuti pilihan wallpaper di atas.'
+                          : 'Pengaturan Screensaver sistem aktif di HP/Tablet Android.';
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(msg)),
+                      );
+                    },
+                    icon: const Icon(Icons.tablet_android_rounded, size: 18),
+                    label: const Text(
+                      'Pasang sebagai Screensaver Android / Tablet',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                 ],
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    s.syncNativeWallpaperAndScreensaver();
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => SakinahScreensaverScreen(state: s),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.nights_stay_rounded, size: 18),
+                  label: Text(
+                    defaultTargetPlatform == TargetPlatform.iOS
+                        ? 'Mode Screensaver / StandBy iPhone & iPad (Anti Layar Mati)'
+                        : 'Jalankan Mode Screensaver / Jam Meja Sekarang',
+                  ),
+                ),
+                const SizedBox(height: 8),
                 FilledButton.tonalIcon(
                   onPressed: () {
                     Navigator.of(context).push(
@@ -444,7 +493,7 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
-                      'Info iOS: Apple tidak mengizinkan aplikasi pihak ketiga mengganti Wallpaper iPhone secara otomatis seperti Android. Simpan gambar HD di atas, lalu buka aplikasi Foto → Bagikan → Gunakan sebagai Wallpaper.',
+                      'Info iOS: Apple tidak menyediakan API Screensaver/Wallpaper otomatis pihak ketiga seperti Android. Gunakan "Mode Screensaver / StandBy" di atas (layar tetap menyala, mendukung posisi miring/tablet & mode redup malam sesuai tema/ayat pilihan), atau simpan Wallpaper HD lalu buka Foto → Bagikan → Gunakan sebagai Wallpaper.',
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.4,

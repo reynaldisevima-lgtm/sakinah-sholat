@@ -5,6 +5,7 @@ import '../models/sakinah_models.dart';
 import '../services/native_bridge.dart';
 import '../state/sakinah_state.dart';
 import 'live_makkah_screen.dart';
+import 'screensaver_screen.dart';
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({super.key, required this.state});
@@ -304,6 +305,44 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     icon: const Icon(Icons.mosque_rounded, size: 18),
                     label: const Text('Live Makkah', style: TextStyle(fontWeight: FontWeight.w800)),
                   ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFF6DCA3),
+                      side: BorderSide(color: const Color(0xFFF6DCA3).withValues(alpha: 0.55)),
+                    ),
+                    onPressed: () {
+                      state.syncNativeWallpaperAndScreensaver();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SakinahScreensaverScreen(state: state),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.nights_stay_rounded, size: 17),
+                    label: const Text('Screensaver'),
+                  ),
+                  if (Theme.of(context).platform == TargetPlatform.android &&
+                      state.lockScreenEnabled)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+                      ),
+                      onPressed: () async {
+                        await state.requestStrictLockOverlayIfNeeded();
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Aktifkan "Tampil di Atas Aplikasi Lain" untuk Sakinah agar layar kunci sholat tidak bisa ditutup.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.shield_rounded, size: 17),
+                      label: const Text('Izin Anti-Tutup'),
+                    ),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
