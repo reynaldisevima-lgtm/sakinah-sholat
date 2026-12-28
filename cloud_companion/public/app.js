@@ -1363,11 +1363,35 @@ function bindEvents() {
   });
   $('downloadWallpaperBtn').addEventListener('click', () => {
     renderWallpaperCanvas();
-    const link = document.createElement('a');
-    link.download = `sakinah-wallpaper-${state.wallpaperQuoteId}.png`;
-    link.href = $('wallpaperCanvas').toDataURL('image/png');
-    link.click();
-    showBanner('Wallpaper HD 9:16 berhasil diunduh! Siap dipasang sebagai Lock Screen / Home Screen.');
+    const canvas = $('wallpaperCanvas');
+    const filename = `sakinah-wallpaper-${state.wallpaperQuoteId}.png`;
+    const finishFallback = (url) => {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.rel = 'noopener';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url);
+      }, 4000);
+      showBanner('Wallpaper HD 9:16 (PNG) sedang diunduh! Siap dipasang sebagai Lock Screen / Home Screen.');
+    };
+
+    if (canvas.toBlob) {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          finishFallback(canvas.toDataURL('image/png'));
+          return;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        finishFallback(blobUrl);
+      }, 'image/png');
+    } else {
+      finishFallback(canvas.toDataURL('image/png'));
+    }
   });
 
   // Alarm settings

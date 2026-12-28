@@ -211,3 +211,51 @@ jobs:
         run: |
           rm -f /tmp/dist_cert.p12
           security delete-keychain shipbrick.keychain || true
+
+  publish_github_release:
+    name: Publish Direct Download Release (APK & IPA)
+    needs: [build_android_apk, build_ios_sideload_unsigned]
+    if: always() && (needs.build_android_apk.result == 'success' || needs.build_ios_sideload_unsigned.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Android APK Artifact
+        if: needs.build_android_apk.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: Sakinah-Android-APK
+          path: release-assets
+
+      - name: Download iOS IPA Artifact
+        if: needs.build_ios_sideload_unsigned.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: Sakinah-iOS-Sideload-IPA
+          path: release-assets
+
+      - name: Prepare Stable Direct-Download Filenames
+        run: |
+          ls -la release-assets
+          APK_FILE=$(ls release-assets/*.apk 2>/dev/null | head -n 1 || true)
+          IPA_FILE=$(ls release-assets/*.ipa 2>/dev/null | head -n 1 || true)
+          if [ -n "$APK_FILE" ]; then
+            cp "$APK_FILE" release-assets/Sakinah-Android-Latest.apk
+          fi
+          if [ -n "$IPA_FILE" ]; then
+            cp "$IPA_FILE" release-assets/Sakinah-iOS-Sideload-Latest.ipa
+          fi
+          ls -lh release-assets
+
+      - name: Publish to GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="latest"
+          NOTES="Rilis otomatis SHIPBRICK (v${APP_VERSION_NAME}+${APP_BUILD_NUMBER}) — Sakinah Pengingat Sholat, Live Makkah Wallpaper, Alarm Pra-Adzan & Quote Al-Quran. Langsung klik file .apk (Android) atau .ipa (iOS Sideload) di bawah tanpa perlu ekstrak ZIP."
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+            gh release edit "$TAG" --title "Sakinah Terbaru (Android APK & iOS IPA)" --notes "$NOTES" --latest --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release-assets/* --title "Sakinah Terbaru (Android APK & iOS IPA)" --notes "$NOTES" --latest --repo "${{ github.repository }}"
+          fi
