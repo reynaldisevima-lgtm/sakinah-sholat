@@ -31,7 +31,8 @@ async function serveFile(res, relativePath) {
   const content = await fs.readFile(fullPath);
   res.writeHead(200, {
     'Content-Type': contentType,
-    'Cache-Control': ext === '.jpg' ? 'public, max-age=86400' : 'no-cache',
+    'Cache-Control':
+      ext === '.jpg' || ext === '.png' ? 'public, max-age=86400' : 'no-cache',
   });
   res.end(content);
 }
@@ -69,7 +70,8 @@ const server = http.createServer(async (req, res) => {
       url.pathname === '/quran-data.js' ||
       url.pathname === '/app.js' ||
       url.pathname === '/styles.css' ||
-      url.pathname === '/makkah-live.jpg'
+      url.pathname === '/makkah-live.jpg' ||
+      url.pathname === '/sakinah-logo.png'
     ) {
       await serveFile(res, url.pathname.slice(1));
       return;

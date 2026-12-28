@@ -103,11 +103,26 @@ class _SakinahAppState extends State<SakinahApp> {
                       ? const Color(0xFF0C141D)
                       : const Color(0xFFFAF9F5),
                   surfaceTintColor: Colors.transparent,
-                  title: const Row(
+                  title: Row(
                     children: [
-                      Icon(Icons.nights_stay_rounded, color: Color(0xFF114232)),
-                      SizedBox(width: 8),
-                      Text('Sakinah', style: TextStyle(fontWeight: FontWeight.w800)),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: Image.asset(
+                          'assets/images/sakinah_logo.png',
+                          width: 30,
+                          height: 30,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.nights_stay_rounded,
+                            color: Color(0xFF114232),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Sakinah',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
                     ],
                   ),
                   actions: [
