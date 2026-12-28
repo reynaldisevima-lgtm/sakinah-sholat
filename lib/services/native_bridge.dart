@@ -126,6 +126,16 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  /// Opens OS App Settings screen so user can grant Camera / Photos / Notification permissions.
+  static Future<bool> openAppSettings() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openAppSettings');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Opens native share sheet for sharing Quranic verses.
   static Future<bool> shareText(String text) async {
     try {

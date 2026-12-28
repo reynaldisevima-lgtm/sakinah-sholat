@@ -20,22 +20,35 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
   String? _capturedPhotoDataUrl;
   bool _busy = false;
   String? _errorMsg;
-
-  @override
-  void initState() {
-    super.initState();
-    NativeBridge.setLockTaskMode(true);
-  }
+  bool _showSettingsButton = false;
 
   Future<void> _pickPhoto(String source) async {
     setState(() {
       _busy = true;
       _errorMsg = null;
+      _showSettingsButton = false;
     });
     try {
       final dataUrl = await NativeBridge.capturePrayerPhoto(source: source);
       if (dataUrl != null && dataUrl.startsWith('data:image/')) {
         setState(() => _capturedPhotoDataUrl = dataUrl);
+      } else if (dataUrl == 'error:camera_permission_denied') {
+        setState(() {
+          _errorMsg =
+              'Izin kamera ditolak. Ketuk "Buka Pengaturan Izin" untuk mengaktifkan Kamera, atau pilih foto dari Galeri.';
+          _showSettingsButton = true;
+        });
+      } else if (dataUrl == 'error:camera_unavailable') {
+        setState(() {
+          _errorMsg =
+              'Aplikasi kamera tidak tersedia di perangkat ini. Silakan gunakan tombol "Pilih Foto dari Galeri".';
+        });
+      } else if (dataUrl == 'error:gallery_unavailable') {
+        setState(() {
+          _errorMsg =
+              'Galeri tidak dapat dibuka. Silakan coba lagi atau periksa izin aplikasi.';
+          _showSettingsButton = true;
+        });
       } else {
         setState(() {
           _errorMsg =
@@ -218,6 +231,24 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
                             fontSize: 12.5,
                           ),
                         ),
+                        if (_showSettingsButton) ...[
+                          const SizedBox(height: 6),
+                          TextButton.icon(
+                            onPressed: () => NativeBridge.openAppSettings(),
+                            icon: const Icon(
+                              Icons.settings_rounded,
+                              size: 16,
+                              color: Color(0xFFF6DCA3),
+                            ),
+                            label: const Text(
+                              'Buka Pengaturan Izin',
+                              style: TextStyle(
+                                color: Color(0xFFF6DCA3),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                       const SizedBox(height: 18),
                       SizedBox(

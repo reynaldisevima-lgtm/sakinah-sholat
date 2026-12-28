@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -34,11 +35,27 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
       final pngBytes = byteData.buffer.asUint8List();
       final result = await NativeBridge.setWallpaper(pngBytes, target: target);
       if (!mounted) return;
+      if (result == 'error:photos_permission_denied') {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Izin Foto iPhone ditolak. Aktifkan izin Foto di Pengaturan agar wallpaper bisa disimpan.',
+            ),
+            action: SnackBarAction(
+              label: 'Pengaturan',
+              onPressed: () => NativeBridge.openAppSettings(),
+            ),
+          ),
+        );
+        return;
+      }
       final msg = result == 'applied'
           ? 'Alhamdulillah! Wallpaper berhasil dipasang ke layar HP.'
           : result == 'saved_to_photos'
-              ? 'Wallpaper HD tersimpan di Galeri Foto iPhone! Buka Foto → Bagikan → Gunakan sebagai Wallpaper.'
-              : 'Pemasangan wallpaper native aktif saat dijalankan di HP Android / iPhone.';
+              ? 'Alhamdulillah! Wallpaper HD tersimpan di Foto iPhone. Buka Foto → Bagikan → Gunakan sebagai Wallpaper.'
+              : result == 'shared_ios'
+                  ? 'Pilih "Simpan Gambar" atau pasang dari menu Bagikan iPhone.'
+                  : 'Pemasangan wallpaper native aktif saat dijalankan di HP Android / iPhone.';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     } finally {
       if (mounted) setState(() => _applyingWallpaper = false);
@@ -340,39 +357,39 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                   value: s.wpShowDate,
                   onChanged: (v) => s.updateWallpaperOptions(showDate: v),
                 ),
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFD6A347),
-                    foregroundColor: const Color(0xFF1F1606),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+                if (defaultTargetPlatform != TargetPlatform.iOS) ...[
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFD6A347),
+                      foregroundColor: const Color(0xFF1F1606),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () async {
+                      final schedLine = PrayerKey.values
+                          .map((k) => '${k.label} ${s.prayerTimes[k] ?? '--:--'}')
+                          .join(' • ');
+                      final res = await NativeBridge.openLiveMakkahWallpaper(
+                        city: s.city.name,
+                        quoteTranslation: quote.translation,
+                        quoteRef: quote.reference,
+                        scheduleLine: schedLine,
+                      );
+                      if (!context.mounted) return;
+                      final msg = res == 'opened'
+                          ? 'Pilih "Set Wallpaper" pada layar pratinjau Live Makkah Android!'
+                          : 'Live Wallpaper Makkah aktif saat dijalankan di HP Android.';
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(msg)),
+                      );
+                    },
+                    icon: const Icon(Icons.auto_awesome_rounded),
+                    label: const Text(
+                      'Pasang Live Wallpaper Makkah (Bergerak)',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
-                  onPressed: () async {
-                    final schedLine = PrayerKey.values
-                        .map((k) => '${k.label} ${s.prayerTimes[k] ?? '--:--'}')
-                        .join(' • ');
-                    final res = await NativeBridge.openLiveMakkahWallpaper(
-                      city: s.city.name,
-                      quoteTranslation: quote.translation,
-                      quoteRef: quote.reference,
-                      scheduleLine: schedLine,
-                    );
-                    if (!context.mounted) return;
-                    final msg = res == 'opened'
-                        ? 'Pilih "Set Wallpaper" pada layar pratinjau Live Makkah Android!'
-                        : res == 'ios_photos_hint'
-                            ? 'Di iPhone, tekan "Pasang Lock Screen" di bawah untuk menyimpan Wallpaper Makkah HD ke Galeri Foto.'
-                            : 'Live Wallpaper Makkah aktif saat dijalankan di HP Android.';
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(msg)),
-                    );
-                  },
-                  icon: const Icon(Icons.auto_awesome_rounded),
-                  label: const Text(
-                    'Pasang Live Wallpaper Makkah (Bergerak)',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ),
-                const SizedBox(height: 8),
+                  const SizedBox(height: 8),
+                ],
                 FilledButton.tonalIcon(
                   onPressed: () {
                     Navigator.of(context).push(
@@ -393,33 +410,76 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                   label: const Text('Tonton Siaran Live Makkah 24/7 (Saudi Quran TV)'),
                 ),
                 const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: _applyingWallpaper
-                          ? null
-                          : () => _applyWallpaper('lock'),
-                      icon: const Icon(Icons.screen_lock_portrait_rounded, size: 18),
-                      label: const Text('Pasang Lock Screen'),
+                if (defaultTargetPlatform == TargetPlatform.iOS) ...[
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFD6A347),
+                      foregroundColor: const Color(0xFF1F1606),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    FilledButton.tonalIcon(
-                      onPressed: _applyingWallpaper
-                          ? null
-                          : () => _applyWallpaper('home'),
-                      icon: const Icon(Icons.wallpaper_rounded, size: 18),
-                      label: const Text('Pasang Home Screen'),
+                    onPressed: _applyingWallpaper
+                        ? null
+                        : () => _applyWallpaper('lock'),
+                    icon: const Icon(Icons.photo_library_rounded, size: 18),
+                    label: const Text(
+                      'Simpan Wallpaper HD ke Foto iPhone',
+                      style: TextStyle(fontWeight: FontWeight.w800),
                     ),
-                    OutlinedButton.icon(
-                      onPressed: _applyingWallpaper
-                          ? null
-                          : () => _applyWallpaper('both'),
-                      icon: const Icon(Icons.smartphone_rounded, size: 18),
-                      label: const Text('Pasang Keduanya'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _applyingWallpaper
+                        ? null
+                        : () => _applyWallpaper('share'),
+                    icon: const Icon(Icons.ios_share_rounded, size: 18),
+                    label: const Text('Bagikan / Pasang Wallpaper (Menu iOS)'),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF1D2C3F)
+                          : const Color(0xFFF6F1E4),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                  ],
-                ),
+                    child: Text(
+                      'Info iOS: Apple tidak mengizinkan aplikasi pihak ketiga mengganti Wallpaper iPhone secara otomatis seperti Android. Simpan gambar HD di atas, lalu buka aplikasi Foto → Bagikan → Gunakan sebagai Wallpaper.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.4,
+                        color: isDark ? Colors.white70 : const Color(0xFF475569),
+                      ),
+                    ),
+                  ),
+                ] else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _applyingWallpaper
+                            ? null
+                            : () => _applyWallpaper('lock'),
+                        icon: const Icon(Icons.screen_lock_portrait_rounded, size: 18),
+                        label: const Text('Pasang Lock Screen'),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _applyingWallpaper
+                            ? null
+                            : () => _applyWallpaper('home'),
+                        icon: const Icon(Icons.wallpaper_rounded, size: 18),
+                        label: const Text('Pasang Home Screen'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: _applyingWallpaper
+                            ? null
+                            : () => _applyWallpaper('both'),
+                        icon: const Icon(Icons.smartphone_rounded, size: 18),
+                        label: const Text('Pasang Keduanya'),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),

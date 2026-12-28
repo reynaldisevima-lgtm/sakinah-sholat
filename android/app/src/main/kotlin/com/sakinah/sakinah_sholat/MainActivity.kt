@@ -1,5 +1,6 @@
 package com.sakinah.sakinah_sholat
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.NotificationChannel
@@ -9,6 +10,7 @@ import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.Sensor
@@ -16,12 +18,12 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.provider.Settings
 import android.util.Base64
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -37,6 +39,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private val compassChannelName = "sakinah/compass"
     private val reqCamera = 4001
     private val reqGallery = 4002
+    private val reqCameraPermission = 4003
+    private val reqNotifPermission = 4004
 
     private var pendingPhotoResult: MethodChannel.Result? = null
     private var pendingAuthResult: MethodChannel.Result? = null
@@ -128,6 +132,17 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                             if (enabled) startLockTask() else stopLockTask()
                         } catch (_: Exception) {}
                         result.success(null)
+                    }
+                    "openAppSettings" -> {
+                        try {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", packageName, null)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
                     }
                     "shareText" -> {
                         val text = call.argument<String>("text") ?: ""
@@ -227,22 +242,71 @@ class MainActivity : FlutterActivity(), SensorEventListener {
             result.success(null)
             return
         }
-        pendingPhotoResult = result
+        // Release screen pinning so Android allows opening the Camera / Gallery activity.
         try {
-            if (source == "camera") {
-                val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, reqCamera)
-            } else {
-                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                    type = "image/*"
-                }
-                @Suppress("DEPRECATION")
-                startActivityForResult(intent, reqGallery)
+            stopLockTask()
+        } catch (_: Exception) {}
+
+        pendingPhotoResult = result
+        if (source == "camera") {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), reqCameraPermission)
+                return
             }
-        } catch (_: Exception) {
-            pendingPhotoResult?.success(null)
+            startCameraCaptureIntent()
+        } else {
+            startGalleryPickerIntent()
+        }
+    }
+
+    private fun startCameraCaptureIntent() {
+        try {
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, reqCamera)
+        } catch (_: SecurityException) {
+            pendingPhotoResult?.success("error:camera_permission_denied")
             pendingPhotoResult = null
+        } catch (_: Exception) {
+            pendingPhotoResult?.success("error:camera_unavailable")
+            pendingPhotoResult = null
+        }
+    }
+
+    private fun startGalleryPickerIntent() {
+        try {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent.createChooser(intent, "Pilih Foto Bukti Sholat"),
+                reqGallery
+            )
+        } catch (_: Exception) {
+            pendingPhotoResult?.success("error:gallery_unavailable")
+            pendingPhotoResult = null
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqCameraPermission) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                startCameraCaptureIntent()
+            } else {
+                pendingPhotoResult?.success("error:camera_permission_denied")
+                pendingPhotoResult = null
+            }
         }
     }
 
@@ -340,6 +404,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     }
 
     private fun schedulePrayerAlarms(items: List<Map<String, Any>>): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), reqNotifPermission)
+        }
         val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
         val now = Calendar.getInstance()
         for (item in items) {

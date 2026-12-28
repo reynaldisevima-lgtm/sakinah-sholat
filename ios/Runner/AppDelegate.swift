@@ -3,6 +3,7 @@ import AuthenticationServices
 import AVFoundation
 import CoreLocation
 import Flutter
+import Photos
 import UIKit
 import UserNotifications
 
@@ -70,15 +71,26 @@ final class SakinahNativeBridge: NSObject,
       playBundledAdzan(result: result)
     case "setWallpaper":
       let args = call.arguments as? [String: Any]
+      let target = args?["target"] as? String ?? "both"
       if let typedData = args?["bytes"] as? FlutterStandardTypedData,
          let img = UIImage(data: typedData.data) {
-        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-        result("saved_to_photos")
+        if target == "share" {
+          presentImageShareSheet(image: img, result: result)
+        } else {
+          saveImageToPhotos(image: img, result: result)
+        }
       } else {
         result(nil)
       }
     case "openLiveMakkahWallpaper":
       result("ios_photos_hint")
+    case "openAppSettings":
+      if let url = URL(string: UIApplication.openSettingsURLString) {
+        UIApplication.shared.open(url)
+        result(true)
+      } else {
+        result(false)
+      }
     case "openExternalUrl":
       let args = call.arguments as? [String: Any]
       if let urlStr = args?["url"] as? String, let url = URL(string: urlStr) {
@@ -98,6 +110,52 @@ final class SakinahNativeBridge: NSObject,
     }
   }
 
+  private func saveImageToPhotos(image: UIImage, result: @escaping FlutterResult) {
+    let performSave: () -> Void = {
+      PHPhotoLibrary.shared().performChanges({
+        PHAssetChangeRequest.creationRequestForAsset(from: image)
+      }) { success, _ in
+        DispatchQueue.main.async {
+          result(success ? "saved_to_photos" : "error:photos_save_failed")
+        }
+      }
+    }
+
+    if #available(iOS 14, *) {
+      let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+      if status == .authorized || status == .limited {
+        performSave()
+      } else if status == .notDetermined {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { newStatus in
+          if newStatus == .authorized || newStatus == .limited {
+            performSave()
+          } else {
+            DispatchQueue.main.async { result("error:photos_permission_denied") }
+          }
+        }
+      } else {
+        result("error:photos_permission_denied")
+      }
+    } else {
+      UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
+      result("saved_to_photos")
+    }
+  }
+
+  private func presentImageShareSheet(image: UIImage, result: @escaping FlutterResult) {
+    guard let presenter = topViewController() else {
+      result(nil)
+      return
+    }
+    let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+    if let popover = activity.popoverPresentationController {
+      popover.sourceView = presenter.view
+      popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+    }
+    presenter.present(activity, animated: true)
+    result("shared_ios")
+  }
+
   private func topViewController() -> UIViewController? {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     let keyWindow = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
@@ -113,15 +171,37 @@ final class SakinahNativeBridge: NSObject,
       result(nil)
       return
     }
-    pendingPhotoResult = result
-    let picker = UIImagePickerController()
-    picker.delegate = self
-    if source == "camera" && UIImagePickerController.isSourceTypeAvailable(.camera) {
-      picker.sourceType = .camera
-    } else {
-      picker.sourceType = .photoLibrary
+
+    let launchPicker: (UIImagePickerController.SourceType) -> Void = { [weak self] sourceType in
+      guard let self = self else { return }
+      self.pendingPhotoResult = result
+      let picker = UIImagePickerController()
+      picker.delegate = self
+      picker.sourceType = sourceType
+      presenter.present(picker, animated: true)
     }
-    presenter.present(picker, animated: true)
+
+    if source == "camera" && UIImagePickerController.isSourceTypeAvailable(.camera) {
+      let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
+      switch authStatus {
+      case .authorized:
+        launchPicker(.camera)
+      case .notDetermined:
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+          DispatchQueue.main.async {
+            if granted {
+              launchPicker(.camera)
+            } else {
+              result("error:camera_permission_denied")
+            }
+          }
+        }
+      default:
+        result("error:camera_permission_denied")
+      }
+    } else {
+      launchPicker(.photoLibrary)
+    }
   }
 
   func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
