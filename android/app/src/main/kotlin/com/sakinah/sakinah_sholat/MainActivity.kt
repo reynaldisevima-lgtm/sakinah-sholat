@@ -188,17 +188,34 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         }
     }
 
+    private var activeMediaPlayer: android.media.MediaPlayer? = null
+
     private fun playBriefAlarmTone(): Boolean {
         return try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val ringtone = RingtoneManager.getRingtone(applicationContext, uri) ?: return false
-            ringtone.play()
+            val current = activeMediaPlayer
+            if (current != null && current.isPlaying) {
+                current.stop()
+                current.release()
+                activeMediaPlayer = null
+                return true
+            }
+            val player = android.media.MediaPlayer.create(applicationContext, R.raw.adzan_sakinah)
+                ?: return false
+            activeMediaPlayer = player
+            player.setOnCompletionListener { mp ->
+                mp.release()
+                if (activeMediaPlayer == mp) activeMediaPlayer = null
+            }
+            player.start()
             Handler(Looper.getMainLooper()).postDelayed({
                 try {
-                    if (ringtone.isPlaying) ringtone.stop()
+                    if (activeMediaPlayer == player && player.isPlaying) {
+                        player.stop()
+                        player.release()
+                        activeMediaPlayer = null
+                    }
                 } catch (_: Exception) {}
-            }, 2500)
+            }, 8000)
             true
         } catch (_: Exception) {
             false
@@ -303,18 +320,17 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val alarmUri = Uri.parse("android.resource://$packageName/raw/adzan_sakinah")
             val audioAttrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
             val channel = NotificationChannel(
                 PrayerAlarmReceiver.CHANNEL_ID,
-                "Alarm Pengingat Waktu Sholat",
+                "Alarm Adzan Waktu Sholat",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alarm & notifikasi waktu sholat 5 waktu + pra-adzan Sakinah"
+                description = "Alarm suara adzan & pengingat pra-adzan Sakinah"
                 setSound(alarmUri, audioAttrs)
                 enableVibration(true)
             }
@@ -378,7 +394,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
 
 class PrayerAlarmReceiver : BroadcastReceiver() {
     companion object {
-        const val CHANNEL_ID = "sakinah_prayer_alarms"
+        const val CHANNEL_ID = "sakinah_prayer_alarms_v2"
     }
 
     override fun onReceive(context: Context, intent: Intent) {

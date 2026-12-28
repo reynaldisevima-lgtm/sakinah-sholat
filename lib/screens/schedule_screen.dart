@@ -4,6 +4,7 @@ import '../data/quran_data.dart';
 import '../models/sakinah_models.dart';
 import '../services/native_bridge.dart';
 import '../state/sakinah_state.dart';
+import 'live_makkah_screen.dart';
 
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({super.key, required this.state});
@@ -232,6 +233,21 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                     onPressed: state.triggerPreviewLock,
                     icon: const Icon(Icons.lock_outline_rounded, size: 18),
                     label: const Text('Uji Layar Kunci', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFBEF264),
+                      foregroundColor: const Color(0xFF0E1F0A),
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => LiveMakkahScreen(state: state),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.mosque_rounded, size: 18),
+                    label: const Text('Live Makkah', style: TextStyle(fontWeight: FontWeight.w800)),
                   ),
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(

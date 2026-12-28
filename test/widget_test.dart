@@ -81,6 +81,15 @@ void main() {
     expect(find.text('Sakinah'), findsOneWidget);
     expect(find.text('Jadwal Sholat Hari Ini'), findsOneWidget);
 
+    await tester.tap(find.text('Live Makkah'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('LIVE MAKKAH'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Tutup Mode Live Makkah'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
     await tester.tap(find.text('Wallpaper'));
     await tester.pump();
     expect(find.text('Studio Wallpaper Ayat & Jadwal Sholat'), findsOneWidget);

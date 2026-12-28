@@ -1,5 +1,6 @@
 import AudioToolbox
 import AuthenticationServices
+import AVFoundation
 import CoreLocation
 import Flutter
 import UIKit
@@ -48,6 +49,7 @@ final class SakinahNativeBridge: NSObject,
 {
   private var pendingPhotoResult: FlutterResult?
   private var webAuthSession: ASWebAuthenticationSession?
+  private var audioPlayer: AVAudioPlayer?
 
   func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
@@ -65,8 +67,7 @@ final class SakinahNativeBridge: NSObject,
       let items = args?["items"] as? [[String: Any]] ?? []
       scheduleNotifications(items: items, result: result)
     case "playTestAlarmSound":
-      AudioServicesPlaySystemSound(1005)
-      result(true)
+      playBundledAdzan(result: result)
     case "setWallpaper":
       let args = call.arguments as? [String: Any]
       if let typedData = args?["bytes"] as? FlutterStandardTypedData,
@@ -209,7 +210,7 @@ final class SakinahNativeBridge: NSObject,
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "adzan_sakinah.wav"))
 
         var comps = DateComponents()
         comps.hour = hour
@@ -218,6 +219,32 @@ final class SakinahNativeBridge: NSObject,
         center.add(UNNotificationRequest(identifier: "sakinah_prayer_\(key)", content: content, trigger: trigger))
       }
       DispatchQueue.main.async { result(true) }
+    }
+  }
+
+  private func playBundledAdzan(result: @escaping FlutterResult) {
+    if let existing = audioPlayer, existing.isPlaying {
+      existing.stop()
+      audioPlayer = nil
+      result(true)
+      return
+    }
+    guard let url = Bundle.main.url(forResource: "adzan_sakinah", withExtension: "wav") else {
+      AudioServicesPlaySystemSound(1005)
+      result(true)
+      return
+    }
+    do {
+      try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+      try AVAudioSession.sharedInstance().setActive(true)
+      let player = try AVAudioPlayer(contentsOf: url)
+      player.prepareToPlay()
+      player.play()
+      self.audioPlayer = player
+      result(true)
+    } catch {
+      AudioServicesPlaySystemSound(1005)
+      result(true)
     }
   }
 

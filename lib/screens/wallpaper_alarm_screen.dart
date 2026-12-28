@@ -7,6 +7,7 @@ import '../data/quran_data.dart';
 import '../models/sakinah_models.dart';
 import '../services/native_bridge.dart';
 import '../state/sakinah_state.dart';
+import 'live_makkah_screen.dart';
 
 class WallpaperAlarmScreen extends StatefulWidget {
   const WallpaperAlarmScreen({super.key, required this.state});
@@ -370,6 +371,18 @@ class _WallpaperAlarmScreenState extends State<WallpaperAlarmScreen> {
                     'Pasang Live Wallpaper Makkah (Bergerak)',
                     style: TextStyle(fontWeight: FontWeight.w800),
                   ),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => LiveMakkahScreen(state: s),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                  label: const Text('Buka Mode Layar Penuh Live Makkah (Dalam App)'),
                 ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
