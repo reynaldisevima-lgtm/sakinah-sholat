@@ -1279,6 +1279,80 @@ async function loadPrayerTimes() {
   renderAll();
 }
 
+let customDetectedCity = null;
+
+function ensureCityOption(cityObj) {
+  const citySel = $('citySelect');
+  if (!citySel || !cityObj?.name) return;
+  const exists = Array.from(citySel.options).some((o) => o.value === cityObj.name);
+  if (!exists) {
+    const opt = document.createElement('option');
+    opt.value = cityObj.name;
+    opt.textContent = `📍 ${cityObj.name}`;
+    citySel.insertBefore(opt, citySel.firstChild);
+  }
+  citySel.value = cityObj.name;
+}
+
+async function detectUserLocationWeb({ useGps = false, silent = false } = {}) {
+  const tzFallback = Math.round(-new Date().getTimezoneOffset() / 60);
+  const applyDetected = async (lat, lng, rawName, tz, label) => {
+    const name =
+      (rawName || '')
+        .replace(/^(Kota|City of)\s+/i, '')
+        .trim() || `Lokasi Anda (${lat.toFixed(2)}, ${lng.toFixed(2)})`;
+    customDetectedCity = { name, lat, lng, tz: Number.isFinite(tz) ? tz : tzFallback };
+    state.city = customDetectedCity;
+    ensureCityOption(customDetectedCity);
+    await loadPrayerTimes();
+    if (!silent) showBanner(`Lokasi terdeteksi: ${name} (${label}).`);
+  };
+
+  if (useGps && navigator.geolocation) {
+    try {
+      const pos = await new Promise((resolve, reject) =>
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: false,
+          timeout: 7000,
+          maximumAge: 600000,
+        }),
+      );
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      let cityName = '';
+      try {
+        const rev = await fetch(
+          `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=id`,
+        ).then((r) => r.json());
+        cityName = rev.city || rev.locality || rev.principalSubdivision || '';
+      } catch {}
+      await applyDetected(lat, lng, cityName, tzFallback, 'GPS Perangkat');
+      return true;
+    } catch {}
+  }
+
+  // Automatic IP geolocation fallback (works everywhere without permission popup)
+  try {
+    const ipData = await fetch('https://ipwho.is/').then((r) => r.json());
+    if (ipData && ipData.success !== false && typeof ipData.latitude === 'number') {
+      const tz =
+        typeof ipData.timezone?.offset === 'number'
+          ? Math.round(ipData.timezone.offset / 3600)
+          : tzFallback;
+      await applyDetected(
+        ipData.latitude,
+        ipData.longitude,
+        ipData.city || ipData.region || '',
+        tz,
+        'Lokasi Otomatis',
+      );
+      return true;
+    }
+  } catch {}
+  if (!silent) showBanner('Lokasi belum terdeteksi. Izinkan GPS atau pilih kota secara manual.', true);
+  return false;
+}
+
 function bindEvents() {
   const citySel = $('citySelect');
   for (const c of INDONESIAN_CITIES) {
@@ -1288,12 +1362,20 @@ function bindEvents() {
     citySel.appendChild(opt);
   }
   citySel.addEventListener('change', async () => {
-    const found = INDONESIAN_CITIES.find((c) => c.name === citySel.value);
+    const found =
+      (customDetectedCity && customDetectedCity.name === citySel.value
+        ? customDetectedCity
+        : null) || INDONESIAN_CITIES.find((c) => c.name === citySel.value);
     if (!found) return;
     state.city = found;
     await loadPrayerTimes();
     if (state.user) await saveSettingsToCloud();
   });
+
+  const detectBtn = $('detectLocationBtn');
+  if (detectBtn) {
+    detectBtn.addEventListener('click', () => detectUserLocationWeb({ useGps: true, silent: false }));
+  }
 
   $('themeToggleBtn').addEventListener('click', () => {
     state.darkMode = !state.darkMode;
@@ -1657,6 +1739,7 @@ function updateMakkahClockOverlay() {
 
 bindEvents();
 await loadPrayerTimes();
+detectUserLocationWeb({ useGps: false, silent: true }).catch(() => {});
 setInterval(() => {
   checkLockScreenAndAlerts();
   updateMakkahClockOverlay();

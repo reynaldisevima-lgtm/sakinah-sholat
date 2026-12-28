@@ -42,7 +42,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Sakinah memerlukan kamera untuk mengambil foto bukti sholat guna membuka layar kunci pengingat sholat.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Sakinah menggunakan sensor kompas dan lokasi untuk menentukan arah Kiblat secara akurat.</string>
+	<string>Sakinah menggunakan lokasi Anda untuk menentukan jadwal sholat dan arah Kiblat secara otomatis sesuai kota tempat Anda berada.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Sakinah memerlukan akses galeri untuk melampirkan foto bukti sholat.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

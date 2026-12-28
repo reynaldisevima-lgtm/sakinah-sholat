@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/quran_data.dart';
@@ -21,6 +23,8 @@ class SakinahState extends ChangeNotifier {
   final bool _autoStartTimers;
 
   static const _kCityKey = 'sakinah_city';
+  static const _kCityJsonKey = 'sakinah_city_json';
+  static const _kAutoLocationKey = 'sakinah_auto_location';
   static const _kDarkModeKey = 'sakinah_dark_mode';
   static const _kLockEnabledKey = 'sakinah_lock_enabled';
   static const _kAlarmEnabledKey = 'sakinah_alarm_enabled';
@@ -34,6 +38,9 @@ class SakinahState extends ChangeNotifier {
   static const _kSessionKey = 'sakinah_cloud_session';
 
   bool darkMode = false;
+  bool autoLocationEnabled = true;
+  bool isDetectingLocation = false;
+  String locationModeLabel = 'GPS Otomatis';
   CityInfo city = indonesianCities.first;
   Map<PrayerKey, String> prayerTimes = PrayerCalculator.computeKemenagOffline(
     DateTime.now(),
@@ -228,6 +235,9 @@ class SakinahState extends ChangeNotifier {
         compassHeading = heading;
         notifyListeners();
       });
+      if (autoLocationEnabled) {
+        unawaited(detectCurrentLocation(silent: true));
+      }
     }
 
     if (userSession != null) {
@@ -245,12 +255,24 @@ class SakinahState extends ChangeNotifier {
   Future<void> _loadLocal() async {
     final prefs = await SharedPreferences.getInstance();
     darkMode = prefs.getBool(_kDarkModeKey) ?? false;
-    final savedCity = prefs.getString(_kCityKey);
-    if (savedCity != null) {
-      city = indonesianCities.firstWhere(
-        (c) => c.name == savedCity,
-        orElse: () => indonesianCities.first,
-      );
+    autoLocationEnabled = prefs.getBool(_kAutoLocationKey) ?? true;
+    locationModeLabel = autoLocationEnabled ? 'GPS Otomatis' : 'Dipilih Manual';
+
+    final savedCityJson = prefs.getString(_kCityJsonKey);
+    if (savedCityJson != null && savedCityJson.isNotEmpty) {
+      try {
+        city = CityInfo.fromJson(
+          jsonDecode(savedCityJson) as Map<String, dynamic>,
+        );
+      } catch (_) {}
+    } else {
+      final savedCity = prefs.getString(_kCityKey);
+      if (savedCity != null) {
+        city = indonesianCities.firstWhere(
+          (c) => c.name == savedCity,
+          orElse: () => indonesianCities.first,
+        );
+      }
     }
     lockScreenEnabled = prefs.getBool(_kLockEnabledKey) ?? true;
     alarmEnabled = prefs.getBool(_kAlarmEnabledKey) ?? true;
@@ -297,7 +319,9 @@ class SakinahState extends ChangeNotifier {
   Future<void> _persistLocal() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kDarkModeKey, darkMode);
+    await prefs.setBool(_kAutoLocationKey, autoLocationEnabled);
     await prefs.setString(_kCityKey, city.name);
+    await prefs.setString(_kCityJsonKey, jsonEncode(city.toJson()));
     await prefs.setBool(_kLockEnabledKey, lockScreenEnabled);
     await prefs.setBool(_kAlarmEnabledKey, alarmEnabled);
     await prefs.setString(_kAdzanSoundKey, selectedAdzanSound);
@@ -438,9 +462,149 @@ class SakinahState extends ChangeNotifier {
 
   Future<void> selectCity(CityInfo newCity) async {
     city = newCity;
+    autoLocationEnabled = false;
+    locationModeLabel = 'Dipilih Manual';
+    notifyListeners();
     await _persistLocal();
     await refreshPrayerTimes();
     await _syncSettingsIfSignedIn();
+  }
+
+  /// Detects device location automatically: Native GPS + Geocoder first, then IP geolocation fallback.
+  Future<String?> detectCurrentLocation({bool silent = false}) async {
+    if (isDetectingLocation) return null;
+    isDetectingLocation = true;
+    notifyListeners();
+    try {
+      double? lat;
+      double? lng;
+      String detectedName = '';
+      int tzOffset = DateTime.now().timeZoneOffset.inHours;
+      var viaGps = false;
+
+      // 1. Native GPS / Network location (Android & iOS)
+      final nativeLoc = await NativeBridge.getCurrentLocation();
+      if (nativeLoc != null &&
+          nativeLoc['latitude'] is num &&
+          nativeLoc['longitude'] is num) {
+        lat = (nativeLoc['latitude'] as num).toDouble();
+        lng = (nativeLoc['longitude'] as num).toDouble();
+        detectedName = (nativeLoc['cityName'] ?? '').toString().trim();
+        if (nativeLoc['tzOffsetHours'] is num) {
+          tzOffset = (nativeLoc['tzOffsetHours'] as num).round();
+        }
+        viaGps = true;
+      }
+
+      // 2. Fallback: IP Geolocation (works without GPS permission or indoors)
+      if (lat == null || lng == null) {
+        final ipLoc = await _detectLocationByIp();
+        if (ipLoc != null) {
+          lat = ipLoc.latitude;
+          lng = ipLoc.longitude;
+          detectedName = ipLoc.name;
+          tzOffset = ipLoc.tzOffsetHours;
+        }
+      }
+
+      if (lat == null || lng == null) {
+        return silent
+            ? null
+            : 'Lokasi belum terdeteksi. Aktifkan GPS atau pilih kota secara manual.';
+      }
+
+      if (detectedName.isEmpty) {
+        detectedName = _nearestKnownCityName(lat, lng) ??
+            'Lokasi Anda (${lat.toStringAsFixed(2)}, ${lng.toStringAsFixed(2)})';
+      }
+
+      city = CityInfo(
+        name: detectedName,
+        latitude: lat,
+        longitude: lng,
+        tzOffsetHours: tzOffset,
+      );
+      autoLocationEnabled = true;
+      locationModeLabel = viaGps ? 'GPS Otomatis' : 'Lokasi Jaringan';
+      await _persistLocal();
+      await refreshPrayerTimes();
+      await _syncSettingsIfSignedIn();
+      return 'Lokasi terdeteksi: ${city.name} ($locationModeLabel)';
+    } finally {
+      isDetectingLocation = false;
+      notifyListeners();
+    }
+  }
+
+  Future<CityInfo?> _detectLocationByIp() async {
+    final client = http.Client();
+    try {
+      final tzFallback = DateTime.now().timeZoneOffset.inHours;
+      // Primary: ipwho.is (free HTTPS, no API key)
+      try {
+        final res = await client
+            .get(Uri.parse('https://ipwho.is/'))
+            .timeout(const Duration(seconds: 5));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          if (data['success'] != false &&
+              data['latitude'] is num &&
+              data['longitude'] is num) {
+            final tzObj = data['timezone'] as Map<String, dynamic>?;
+            final tzSec = (tzObj?['offset'] as num?)?.toInt();
+            final tzHrs = tzSec != null ? (tzSec / 3600.0).round() : tzFallback;
+            final name = (data['city'] ?? data['region'] ?? '').toString().trim();
+            return CityInfo(
+              name: name,
+              latitude: (data['latitude'] as num).toDouble(),
+              longitude: (data['longitude'] as num).toDouble(),
+              tzOffsetHours: tzHrs,
+            );
+          }
+        }
+      } catch (_) {}
+
+      // Secondary fallback: ipapi.co
+      try {
+        final res = await client
+            .get(Uri.parse('https://ipapi.co/json/'))
+            .timeout(const Duration(seconds: 5));
+        if (res.statusCode == 200) {
+          final data = jsonDecode(res.body) as Map<String, dynamic>;
+          if (data['latitude'] is num && data['longitude'] is num) {
+            final name = (data['city'] ?? data['region'] ?? '').toString().trim();
+            return CityInfo(
+              name: name,
+              latitude: (data['latitude'] as num).toDouble(),
+              longitude: (data['longitude'] as num).toDouble(),
+              tzOffsetHours: tzFallback,
+            );
+          }
+        }
+      } catch (_) {}
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  String? _nearestKnownCityName(double lat, double lng) {
+    CityInfo? closest;
+    double bestDist = double.infinity;
+    for (final c in indonesianCities) {
+      final dLat = (c.latitude - lat) * math.pi / 180.0;
+      final dLng = (c.longitude - lng) * math.pi / 180.0;
+      final a = math.pow(math.sin(dLat / 2), 2) +
+          math.cos(lat * math.pi / 180.0) *
+              math.cos(c.latitude * math.pi / 180.0) *
+              math.pow(math.sin(dLng / 2), 2);
+      final km = 6371.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+      if (km < bestDist) {
+        bestDist = km;
+        closest = c;
+      }
+    }
+    return bestDist <= 65.0 ? closest?.name : null;
   }
 
   Future<void> setLockScreenEnabled(bool enabled) async {

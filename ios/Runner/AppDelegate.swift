@@ -46,14 +46,20 @@ import UserNotifications
 final class SakinahNativeBridge: NSObject,
   UIImagePickerControllerDelegate,
   UINavigationControllerDelegate,
-  ASWebAuthenticationPresentationContextProviding
+  ASWebAuthenticationPresentationContextProviding,
+  CLLocationManagerDelegate
 {
   private var pendingPhotoResult: FlutterResult?
   private var webAuthSession: ASWebAuthenticationSession?
   private var audioPlayer: AVAudioPlayer?
+  private var locationManager: CLLocationManager?
+  private var pendingLocationResult: FlutterResult?
+  private var locationTimeoutWorkItem: DispatchWorkItem?
 
   func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "getCurrentLocation":
+      requestCurrentLocation(result: result)
     case "capturePrayerPhoto":
       let args = call.arguments as? [String: Any]
       let source = args?["source"] as? String ?? "camera"
@@ -340,6 +346,122 @@ final class SakinahNativeBridge: NSObject,
     }
     presenter.present(activity, animated: true)
     result(true)
+  }
+
+  private func requestCurrentLocation(result: @escaping FlutterResult) {
+    guard pendingLocationResult == nil else {
+      result(nil)
+      return
+    }
+    pendingLocationResult = result
+    let manager = locationManager ?? CLLocationManager()
+    manager.delegate = self
+    manager.desiredAccuracy = kCLLocationAccuracyKilometer
+    self.locationManager = manager
+
+    let status: CLAuthorizationStatus
+    if #available(iOS 14.0, *) {
+      status = manager.authorizationStatus
+    } else {
+      status = CLLocationManager.authorizationStatus()
+    }
+
+    switch status {
+    case .authorizedWhenInUse, .authorizedAlways:
+      startSingleLocationFix()
+    case .notDetermined:
+      scheduleLocationTimeout(seconds: 12)
+      manager.requestWhenInUseAuthorization()
+    default:
+      finishLocation(payload: nil)
+    }
+  }
+
+  private func startSingleLocationFix() {
+    if let cached = locationManager?.location,
+       abs(cached.timestamp.timeIntervalSinceNow) < 1800 {
+      reverseGeocodeAndFinish(location: cached)
+      return
+    }
+    scheduleLocationTimeout(seconds: 7)
+    locationManager?.requestLocation()
+  }
+
+  private func scheduleLocationTimeout(seconds: Double) {
+    locationTimeoutWorkItem?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self = self, self.pendingLocationResult != nil else { return }
+      if let cached = self.locationManager?.location {
+        self.reverseGeocodeAndFinish(location: cached)
+      } else {
+        self.finishLocation(payload: nil)
+      }
+    }
+    locationTimeoutWorkItem = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+  }
+
+  private func finishLocation(payload: [String: Any]?) {
+    locationTimeoutWorkItem?.cancel()
+    locationTimeoutWorkItem = nil
+    guard let callback = pendingLocationResult else { return }
+    pendingLocationResult = nil
+    DispatchQueue.main.async {
+      callback(payload)
+    }
+  }
+
+  private func reverseGeocodeAndFinish(location: CLLocation) {
+    locationTimeoutWorkItem?.cancel()
+    locationTimeoutWorkItem = nil
+    let lat = location.coordinate.latitude
+    let lng = location.coordinate.longitude
+    let tzOffset = Int((Double(TimeZone.current.secondsFromGMT()) / 3600.0).rounded())
+
+    CLGeocoder().reverseGeocodeLocation(location) { [weak self] placemarks, _ in
+      let place = placemarks?.first
+      let rawName = place?.locality ?? place?.subAdministrativeArea ?? place?.administrativeArea ?? ""
+      let cleaned = rawName
+        .replacingOccurrences(of: "Kota ", with: "")
+        .replacingOccurrences(of: "City of ", with: "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      let payload: [String: Any] = [
+        "latitude": lat,
+        "longitude": lng,
+        "cityName": cleaned,
+        "tzOffsetHours": tzOffset,
+      ]
+      self?.finishLocation(payload: payload)
+    }
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    guard pendingLocationResult != nil else { return }
+    let status: CLAuthorizationStatus
+    if #available(iOS 14.0, *) {
+      status = manager.authorizationStatus
+    } else {
+      status = CLLocationManager.authorizationStatus()
+    }
+    if status == .authorizedWhenInUse || status == .authorizedAlways {
+      startSingleLocationFix()
+    } else if status != .notDetermined {
+      finishLocation(payload: nil)
+    }
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard pendingLocationResult != nil, let loc = locations.last else { return }
+    reverseGeocodeAndFinish(location: loc)
+  }
+
+  func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+    guard pendingLocationResult != nil else { return }
+    if let cached = manager.location {
+      reverseGeocodeAndFinish(location: cached)
+    } else {
+      finishLocation(payload: nil)
+    }
   }
 }
 

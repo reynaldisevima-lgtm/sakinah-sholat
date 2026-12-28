@@ -17,9 +17,13 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
@@ -31,6 +35,8 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -41,9 +47,11 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private val reqGallery = 4002
     private val reqCameraPermission = 4003
     private val reqNotifPermission = 4004
+    private val reqLocationPermission = 4005
 
     private var pendingPhotoResult: MethodChannel.Result? = null
     private var pendingAuthResult: MethodChannel.Result? = null
+    private var pendingLocationResult: MethodChannel.Result? = null
     private var compassSink: EventChannel.EventSink? = null
     private var sensorManager: SensorManager? = null
 
@@ -54,6 +62,9 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, methodChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getCurrentLocation" -> {
+                        requestCurrentLocation(result)
+                    }
                     "capturePrayerPhoto" -> {
                         val source = call.argument<String>("source") ?: "camera"
                         launchPhotoPicker(source, result)
@@ -307,7 +318,139 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 pendingPhotoResult?.success("error:camera_permission_denied")
                 pendingPhotoResult = null
             }
+        } else if (requestCode == reqLocationPermission) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            if (granted) {
+                fetchAndroidLocation()
+            } else {
+                pendingLocationResult?.success(null)
+                pendingLocationResult = null
+            }
         }
+    }
+
+    private fun requestCurrentLocation(result: MethodChannel.Result) {
+        if (pendingLocationResult != null) {
+            result.success(null)
+            return
+        }
+        pendingLocationResult = result
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val hasFine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            val hasCoarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) {
+                requestPermissions(
+                    arrayOf(
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ),
+                    reqLocationPermission
+                )
+                return
+            }
+        }
+        fetchAndroidLocation()
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun fetchAndroidLocation() {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        if (lm == null) {
+            deliverAndroidLocation(null)
+            return
+        }
+        val providers = listOf(
+            LocationManager.NETWORK_PROVIDER,
+            LocationManager.GPS_PROVIDER,
+            LocationManager.PASSIVE_PROVIDER
+        )
+        var best: Location? = null
+        for (p in providers) {
+            try {
+                val loc = lm.getLastKnownLocation(p)
+                if (loc != null && (best == null || loc.time > best.time)) {
+                    best = loc
+                }
+            } catch (_: Exception) {}
+        }
+
+        val nowMs = System.currentTimeMillis()
+        if (best != null && nowMs - best.time < 30 * 60 * 1000L) {
+            deliverAndroidLocation(best)
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val activeProvider = listOf(
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.GPS_PROVIDER
+            ).firstOrNull {
+                try {
+                    lm.isProviderEnabled(it)
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (activeProvider != null) {
+                val signal = CancellationSignal()
+                Handler(Looper.getMainLooper()).postDelayed({
+                    try {
+                        signal.cancel()
+                    } catch (_: Exception) {}
+                    if (pendingLocationResult != null) {
+                        deliverAndroidLocation(best)
+                    }
+                }, 6000)
+                try {
+                    lm.getCurrentLocation(activeProvider, signal, mainExecutor) { loc ->
+                        deliverAndroidLocation(loc ?: best)
+                    }
+                    return
+                } catch (_: Exception) {}
+            }
+        }
+        deliverAndroidLocation(best)
+    }
+
+    private fun deliverAndroidLocation(loc: Location?) {
+        val callback = pendingLocationResult ?: return
+        pendingLocationResult = null
+        if (loc == null) {
+            Handler(Looper.getMainLooper()).post { callback.success(null) }
+            return
+        }
+        val lat = loc.latitude
+        val lng = loc.longitude
+        val tzOffset = (TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 3600000.0)
+            .roundToInt()
+
+        Thread {
+            var cityName = ""
+            try {
+                val geocoder = Geocoder(applicationContext, Locale("id", "ID"))
+                @Suppress("DEPRECATION")
+                val list = geocoder.getFromLocation(lat, lng, 1)
+                val addr = list?.firstOrNull()
+                val rawName = addr?.subAdminArea
+                    ?: addr?.locality
+                    ?: addr?.adminArea
+                    ?: ""
+                cityName = rawName
+                    .replace(Regex("^(Kota|City of)\\s+", RegexOption.IGNORE_CASE), "")
+                    .trim()
+            } catch (_: Exception) {}
+            val payload = hashMapOf<String, Any>(
+                "latitude" to lat,
+                "longitude" to lng,
+                "cityName" to cityName,
+                "tzOffsetHours" to tzOffset
+            )
+            Handler(Looper.getMainLooper()).post {
+                callback.success(payload)
+            }
+        }.start()
     }
 
     private fun launchWebAuth(url: String, result: MethodChannel.Result) {

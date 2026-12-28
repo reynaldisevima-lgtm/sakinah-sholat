@@ -70,6 +70,18 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
           ),
         );
       }
+    } else if (dataUrl == 'error:camera_permission_denied' && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Izin kamera ditolak. Aktifkan izin Kamera di Pengaturan aplikasi.',
+          ),
+          action: SnackBarAction(
+            label: 'Pengaturan',
+            onPressed: () => NativeBridge.openAppSettings(),
+          ),
+        ),
+      );
     }
   }
 
@@ -111,47 +123,90 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
             children: [
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '${state.city.name} • ${state.hijriDate.isNotEmpty ? state.hijriDate : state.prayerSource}',
-                      style: const TextStyle(
-                        color: Color(0xFFBEF264),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${state.autoLocationEnabled ? '📍 ' : ''}${state.city.name} • ${state.hijriDate.isNotEmpty ? state.hijriDate : state.prayerSource}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFFBEF264),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
-                  const Spacer(),
-                  DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: state.city.name,
-                      dropdownColor: const Color(0xFF0E4D3A),
-                      iconEnabledColor: const Color(0xFFBEF264),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
-                      items: indonesianCities
-                          .map(
-                            (c) => DropdownMenuItem(
-                              value: c.name,
-                              child: Text(c.name),
+                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'Deteksi Lokasi Saya (GPS)',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: state.isDetectingLocation
+                        ? null
+                        : () async {
+                            final msg = await state.detectCurrentLocation();
+                            if (context.mounted && msg != null) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(msg)),
+                              );
+                            }
+                          },
+                    icon: state.isDetectingLocation
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFFBEF264),
                             ),
                           )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val == null) return;
-                        state.selectCity(
-                          indonesianCities.firstWhere((c) => c.name == val),
-                        );
-                      },
-                    ),
+                        : const Icon(
+                            Icons.my_location_rounded,
+                            size: 18,
+                            color: Color(0xFFBEF264),
+                          ),
+                  ),
+                  Builder(
+                    builder: (_) {
+                      final dropdownCities = [
+                        if (!indonesianCities.any((c) => c.name == state.city.name))
+                          state.city,
+                        ...indonesianCities,
+                      ];
+                      return DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: state.city.name,
+                          dropdownColor: const Color(0xFF0E4D3A),
+                          iconEnabledColor: const Color(0xFFBEF264),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                          ),
+                          items: dropdownCities
+                              .map(
+                                (c) => DropdownMenuItem(
+                                  value: c.name,
+                                  child: Text(c.name),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val == null) return;
+                            state.selectCity(
+                              dropdownCities.firstWhere((c) => c.name == val),
+                            );
+                          },
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

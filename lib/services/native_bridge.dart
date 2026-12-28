@@ -4,6 +4,19 @@ class NativeBridge {
   static const MethodChannel _channel = MethodChannel('sakinah/native');
   static const EventChannel _compassChannel = EventChannel('sakinah/compass');
 
+  /// Fetches native GPS/Network coordinates and reverse-geocoded city name on Android/iOS.
+  static Future<Map<String, dynamic>?> getCurrentLocation() async {
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('getCurrentLocation');
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), v));
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Opens camera or gallery and returns a compressed JPEG data URL (data:image/jpeg;base64,...).
   static Future<String?> capturePrayerPhoto({required String source}) async {
     try {

@@ -34,6 +34,22 @@ class CityInfo {
   final double latitude;
   final double longitude;
   final int tzOffsetHours;
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'latitude': latitude,
+        'longitude': longitude,
+        'tzOffsetHours': tzOffsetHours,
+      };
+
+  factory CityInfo.fromJson(Map<String, dynamic> json) {
+    return CityInfo(
+      name: (json['name'] ?? 'Lokasi Anda').toString(),
+      latitude: (json['latitude'] as num?)?.toDouble() ?? -6.2088,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 106.8456,
+      tzOffsetHours: (json['tzOffsetHours'] as num?)?.round() ?? 7,
+    );
+  }
 }
 
 class QuranQuote {
