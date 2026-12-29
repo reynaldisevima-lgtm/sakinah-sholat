@@ -96,10 +96,32 @@ void main() {
 
     await tester.tap(find.text("Al-Qur'an"));
     await tester.pump();
+    expect(find.text("Al-Qur'an & Khatam 30 Hari"), findsOneWidget);
+    expect(find.text('0 / 30 Juz Selesai'), findsOneWidget);
+
+    await tester.tap(find.text('Quote Ayat'));
+    await tester.pump();
     expect(find.text("Quote Ayat Al-Qur'an"), findsOneWidget);
 
     state.triggerPreviewLock();
     await tester.pump();
     expect(find.text('LAYAR KUNCI PENGINGAT SHOLAT'), findsOneWidget);
+  });
+
+  test('Ramadhan 30-Day Khatam tracker tracks 5 prayer sessions per Juz and bookmark', () async {
+    final state = SakinahState(autoStartTimers: false);
+    expect(state.completedJuzCount, 0);
+    expect(state.currentKhatamJuz, 1);
+
+    for (final p in PrayerKey.values) {
+      await state.toggleKhatamSlot(1, p);
+    }
+    expect(state.isJuzCompleted(1), isTrue);
+    expect(state.completedJuzCount, 1);
+    expect(state.currentKhatamJuz, 2);
+
+    await state.setLastRead(surah: 2, surahName: 'Al-Baqarah', ayah: 142, juz: 2);
+    expect(state.lastReadSurah, 2);
+    expect(state.lastReadAyah, 142);
   });
 }

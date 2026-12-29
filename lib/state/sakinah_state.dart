@@ -37,6 +37,8 @@ class SakinahState extends ChangeNotifier {
   static const _kAdzanSoundKey = 'sakinah_adzan_sound';
   static const _kReminderMinsKey = 'sakinah_reminder_mins';
   static const _kSunnahKey = 'sakinah_sunnah_done';
+  static const _kKhatamSlotsKey = 'sakinah_khatam_slots';
+  static const _kLastReadKey = 'sakinah_last_read';
   static const _kLogsKey = 'sakinah_prayer_logs';
   static const _kFavsKey = 'sakinah_favorite_quotes';
   static const _kTasbihCountKey = 'sakinah_tasbih_count';
@@ -79,6 +81,11 @@ class SakinahState extends ChangeNotifier {
   bool wpShowArabic = true;
 
   final Set<String> sunnahDoneIds = {};
+  final Set<String> khatamSlotsDone = {};
+  int lastReadSurah = 1;
+  String lastReadSurahName = 'Al-Fatihah';
+  int lastReadAyah = 1;
+  int lastReadJuz = 1;
   String tasbihPresetId = dzikirPresets.first.id;
   int tasbihCount = 0;
   double compassHeading = 0;
@@ -298,6 +305,19 @@ class SakinahState extends ChangeNotifier {
     sunnahDoneIds
       ..clear()
       ..addAll(prefs.getStringList(_kSunnahKey) ?? const []);
+    khatamSlotsDone
+      ..clear()
+      ..addAll(prefs.getStringList(_kKhatamSlotsKey) ?? const []);
+    final lastReadRaw = prefs.getString(_kLastReadKey);
+    if (lastReadRaw != null && lastReadRaw.isNotEmpty) {
+      try {
+        final lr = jsonDecode(lastReadRaw) as Map<String, dynamic>;
+        lastReadSurah = (lr['surah'] as num?)?.toInt() ?? 1;
+        lastReadSurahName = (lr['surahName'] ?? 'Al-Fatihah').toString();
+        lastReadAyah = (lr['ayah'] as num?)?.toInt() ?? 1;
+        lastReadJuz = (lr['juz'] as num?)?.toInt() ?? 1;
+      } catch (_) {}
+    }
 
     final logsRaw = prefs.getString(_kLogsKey);
     if (logsRaw != null && logsRaw.isNotEmpty) {
@@ -349,6 +369,16 @@ class SakinahState extends ChangeNotifier {
     await prefs.setInt(_kTasbihCountKey, tasbihCount);
     await prefs.setString(_kTasbihPresetKey, tasbihPresetId);
     await prefs.setStringList(_kSunnahKey, sunnahDoneIds.toList());
+    await prefs.setStringList(_kKhatamSlotsKey, khatamSlotsDone.toList());
+    await prefs.setString(
+      _kLastReadKey,
+      jsonEncode({
+        'surah': lastReadSurah,
+        'surahName': lastReadSurahName,
+        'ayah': lastReadAyah,
+        'juz': lastReadJuz,
+      }),
+    );
     await prefs.setString(
       _kLogsKey,
       jsonEncode(_prayerLogs.values.map((e) => e.toJson()).toList()),
@@ -362,6 +392,99 @@ class SakinahState extends ChangeNotifier {
     } else {
       await prefs.remove(_kSessionKey);
     }
+  }
+
+  // --- Ramadhan 30-Juz Khatam Tracker (5 sholat fardhu x 4 halaman = 1 Juz/hari) ---
+  String _khatamSlotKey(int juz, PrayerKey prayer) => 'j${juz}_${prayer.id}';
+
+  bool isKhatamSlotDone(int juz, PrayerKey prayer) =>
+      khatamSlotsDone.contains(_khatamSlotKey(juz, prayer));
+
+  int juzSlotsDone(int juz) =>
+      PrayerKey.values.where((p) => isKhatamSlotDone(juz, p)).length;
+
+  bool isJuzCompleted(int juz) => juzSlotsDone(juz) == PrayerKey.values.length;
+
+  int get completedJuzCount {
+    var count = 0;
+    for (var j = 1; j <= 30; j++) {
+      if (isJuzCompleted(j)) count++;
+    }
+    return count;
+  }
+
+  int get totalKhatamSlotsDone => khatamSlotsDone.length.clamp(0, 150);
+
+  double get khatamProgress => (totalKhatamSlotsDone / 150.0).clamp(0.0, 1.0);
+
+  int get currentKhatamJuz {
+    for (var j = 1; j <= 30; j++) {
+      if (!isJuzCompleted(j)) return j;
+    }
+    return 30;
+  }
+
+  Future<void> toggleKhatamSlot(int juz, PrayerKey prayer) async {
+    final key = _khatamSlotKey(juz, prayer);
+    if (khatamSlotsDone.contains(key)) {
+      khatamSlotsDone.remove(key);
+    } else {
+      khatamSlotsDone.add(key);
+    }
+    notifyListeners();
+    await _persistLocal();
+  }
+
+  Future<void> toggleWholeJuz(int juz) async {
+    final done = isJuzCompleted(juz);
+    for (final p in PrayerKey.values) {
+      final key = _khatamSlotKey(juz, p);
+      if (done) {
+        khatamSlotsDone.remove(key);
+      } else {
+        khatamSlotsDone.add(key);
+      }
+    }
+    notifyListeners();
+    await _persistLocal();
+  }
+
+  Future<String> markNextKhatamSlotDone() async {
+    final juz = currentKhatamJuz;
+    for (final p in PrayerKey.values) {
+      final key = _khatamSlotKey(juz, p);
+      if (!khatamSlotsDone.contains(key)) {
+        khatamSlotsDone.add(key);
+        notifyListeners();
+        await _persistLocal();
+        final doneInJuz = juzSlotsDone(juz);
+        if (doneInJuz == 5) {
+          return 'MasyaAllah! Juz $juz selesai 100% ($completedJuzCount/30 Juz Khatam Ramadhan)!';
+        }
+        return 'Alhamdulillah! Sesi ${p.label} Juz $juz tercatat ($doneInJuz/5 sesi = ${doneInJuz * 4} halaman).';
+      }
+    }
+    return 'MasyaAllah! Semua 30 Juz Ramadhan telah khatam 100%!';
+  }
+
+  Future<void> resetKhatamProgress() async {
+    khatamSlotsDone.clear();
+    notifyListeners();
+    await _persistLocal();
+  }
+
+  Future<void> setLastRead({
+    required int surah,
+    required String surahName,
+    required int ayah,
+    required int juz,
+  }) async {
+    lastReadSurah = surah;
+    lastReadSurahName = surahName;
+    lastReadAyah = ayah;
+    lastReadJuz = juz;
+    notifyListeners();
+    await _persistLocal();
   }
 
   Future<void> toggleDarkMode() async {

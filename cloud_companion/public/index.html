@@ -212,6 +212,27 @@
 
       <!-- TAB 4: AL-QUR'AN -->
       <section id="tab-quran" class="tab-panel hidden">
+        <div class="card" style="margin-bottom:16px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0;">🌙 Program 1 Bulan Khatam Ramadhan (30 Juz)</h2>
+              <p id="khatamSummaryText" style="margin:4px 0 0;font-size:0.86rem;color:var(--muted);">
+                0 / 30 Juz selesai • Rumus ringan: 4 halaman tiap selesai sholat fardhu (5x sehari = 1 Juz/hari).
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <strong id="khatamPctBadge" style="font-size:1.15rem;color:var(--emerald-deep);">0%</strong>
+              <button id="khatamReadActiveBtn" class="btn btn-gold" type="button">📖 Baca Juz 1</button>
+              <button id="khatamResetBtn" class="btn btn-outline" style="padding:6px 10px;font-size:0.78rem;" type="button">Reset</button>
+            </div>
+          </div>
+          <div class="hero-progress" style="margin:12px 0;background:rgba(14,77,58,0.12);">
+            <div id="khatamProgressBar" class="hero-progress-bar" style="width:0%"></div>
+          </div>
+          <div id="khatamTodayRow" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;"></div>
+          <div id="khatamJuzGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;"></div>
+        </div>
+
         <div class="grid-2">
           <div class="card">
             <h2>Quote Ayat Al-Qur'an</h2>
@@ -233,12 +254,16 @@
           </div>
 
           <div class="card">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-              <h2 style="margin:0;">Baca Surah Pilihan</h2>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <h2 style="margin:0;">Baca Al-Qur'an (114 Surah)</h2>
               <button id="tilawahTimerBtn" class="btn btn-outline" style="padding:6px 12px;font-size:0.78rem;" type="button">⏱ Tilawah 00:00</button>
             </div>
+            <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+              <select id="fullSurahSelect" class="city-select" style="flex:1;min-width:200px;" aria-label="Pilih dari 114 Surah"></select>
+              <button id="khatamMarkSessionBtn" class="btn btn-primary" style="padding:6px 12px;font-size:0.8rem;" type="button">✓ Selesai 1 Sesi</button>
+            </div>
             <div id="surahChips" class="mood-chips"></div>
-            <div id="surahReaderList" class="prayer-list"></div>
+            <div id="surahReaderList" class="prayer-list" style="max-height:540px;overflow-y:auto;"></div>
           </div>
         </div>
       </section>

@@ -1049,7 +1049,10 @@ function renderQuotes() {
     }
   }
 
-  // Surah reader
+  // Ramadhan 30-Juz Khatam Tracker + Full 114-Surah Reader
+  renderKhatamRamadhan();
+
+  // Quick featured surah chips
   const sChips = $('surahChips');
   sChips.innerHTML = '';
   for (const s of FEATURED_SURAHS) {
@@ -1057,15 +1060,214 @@ function renderQuotes() {
     b.className = `chip${state.selectedSurahNum === s.number ? ' active' : ''}`;
     b.textContent = `${s.number}. ${s.name}`;
     b.addEventListener('click', () => {
-      state.selectedSurahNum = s.number;
-      renderQuotes();
+      loadWebSurah(s.number);
     });
     sChips.appendChild(b);
   }
-  const activeSurah = FEATURED_SURAHS.find((s) => s.number === state.selectedSurahNum) || FEATURED_SURAHS[0];
+  const fullSel = $('fullSurahSelect');
+  if (fullSel && fullSel.options.length === 0) {
+    initWebFullSurahList();
+  } else if (fullSel) {
+    fullSel.value = String(state.selectedSurahNum);
+  }
+  renderActiveWebSurahAyahs();
+}
+
+const KHATAM_JUZ_START_SURAHS = [
+  1, 2, 2, 3, 4, 4, 5, 6, 7, 8,
+  9, 11, 12, 15, 17, 18, 21, 23, 25, 27,
+  29, 33, 36, 39, 41, 46, 51, 58, 67, 78,
+];
+const webSurahCache = new Map();
+let webKhatamSlots = new Set(
+  (() => {
+    try {
+      return JSON.parse(localStorage.getItem('sakinah_web_khatam_slots') || '[]');
+    } catch {
+      return [];
+    }
+  })(),
+);
+
+function saveWebKhatam() {
+  try {
+    localStorage.setItem('sakinah_web_khatam_slots', JSON.stringify(Array.from(webKhatamSlots)));
+  } catch {}
+}
+
+function getCurrentKhatamJuzWeb() {
+  for (let j = 1; j <= 30; j++) {
+    const done = PRAYERS.every((p) => webKhatamSlots.has(`j${j}_${p.key}`));
+    if (!done) return j;
+  }
+  return 30;
+}
+
+function renderKhatamRamadhan() {
+  const summaryEl = $('khatamSummaryText');
+  if (!summaryEl) return;
+  let completedJuz = 0;
+  for (let j = 1; j <= 30; j++) {
+    if (PRAYERS.every((p) => webKhatamSlots.has(`j${j}_${p.key}`))) completedJuz++;
+  }
+  const totalSlots = webKhatamSlots.size;
+  const pct = Math.round((totalSlots / 150) * 100);
+  const pages = totalSlots * 4;
+  const activeJuz = getCurrentKhatamJuzWeb();
+
+  summaryEl.textContent = `${completedJuz} / 30 Juz selesai (±${pages}/600 halaman) • Target Hari Ini: Juz ${activeJuz} (4 halaman tiap selesai sholat fardhu).`;
+  $('khatamPctBadge').textContent = `${pct}%`;
+  $('khatamProgressBar').style.width = `${pct}%`;
+  const readActiveBtn = $('khatamReadActiveBtn');
+  readActiveBtn.textContent = `📖 Baca Juz ${activeJuz}`;
+  readActiveBtn.onclick = () => loadWebSurah(KHATAM_JUZ_START_SURAHS[activeJuz - 1] || 1);
+
+  $('khatamResetBtn').onclick = () => {
+    webKhatamSlots.clear();
+    saveWebKhatam();
+    renderKhatamRamadhan();
+    showBanner('Progres Khatam 30 Juz direset ke Juz 1.');
+  };
+
+  const markBtn = $('khatamMarkSessionBtn');
+  if (markBtn) {
+    markBtn.onclick = () => {
+      const juz = getCurrentKhatamJuzWeb();
+      for (const p of PRAYERS) {
+        const key = `j${juz}_${p.key}`;
+        if (!webKhatamSlots.has(key)) {
+          webKhatamSlots.add(key);
+          saveWebKhatam();
+          renderKhatamRamadhan();
+          showBanner(`Alhamdulillah! Sesi ${p.label} Juz ${juz} tercatat.`);
+          return;
+        }
+      }
+      showBanner('MasyaAllah! Semua 30 Juz Ramadhan sudah khatam!');
+    };
+  }
+
+  const todayRow = $('khatamTodayRow');
+  todayRow.innerHTML = '';
+  const lbl = document.createElement('span');
+  lbl.style.fontSize = '0.82rem';
+  lbl.style.fontWeight = '700';
+  lbl.textContent = `Sesi Juz ${activeJuz}:`;
+  todayRow.appendChild(lbl);
+  for (const p of PRAYERS) {
+    const key = `j${activeJuz}_${p.key}`;
+    const done = webKhatamSlots.has(key);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `chip${done ? ' active' : ''}`;
+    chip.textContent = `${done ? '✓ ' : ''}${p.label}`;
+    chip.addEventListener('click', () => {
+      if (webKhatamSlots.has(key)) webKhatamSlots.delete(key);
+      else webKhatamSlots.add(key);
+      saveWebKhatam();
+      renderKhatamRamadhan();
+    });
+    todayRow.appendChild(chip);
+  }
+
+  const grid = $('khatamJuzGrid');
+  grid.innerHTML = '';
+  for (let j = 1; j <= 30; j++) {
+    const slots = PRAYERS.filter((p) => webKhatamSlots.has(`j${j}_${p.key}`)).length;
+    const isDone = slots === 5;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `chip${isDone ? ' active' : ''}`;
+    btn.style.width = '100%';
+    btn.style.textAlign = 'center';
+    btn.style.padding = '7px 6px';
+    btn.textContent = isDone ? `✓ Juz ${j}` : `Juz ${j} (${slots}/5)`;
+    btn.title = `Klik untuk tandai selesai / buka Juz ${j}`;
+    btn.addEventListener('click', () => {
+      for (const p of PRAYERS) {
+        const k = `j${j}_${p.key}`;
+        if (isDone) webKhatamSlots.delete(k);
+        else webKhatamSlots.add(k);
+      }
+      saveWebKhatam();
+      renderKhatamRamadhan();
+    });
+    grid.appendChild(btn);
+  }
+}
+
+async function initWebFullSurahList() {
+  const fullSel = $('fullSurahSelect');
+  if (!fullSel) return;
+  fullSel.innerHTML = '';
+  for (let i = 1; i <= 114; i++) {
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    const feat = FEATURED_SURAHS.find((s) => s.number === i);
+    opt.textContent = feat ? `${i}. ${feat.name}` : `Surah ke-${i}`;
+    fullSel.appendChild(opt);
+  }
+  fullSel.value = String(state.selectedSurahNum);
+  fullSel.onchange = () => loadWebSurah(Number(fullSel.value));
+
+  try {
+    const res = await fetch('https://equran.id/api/v2/surat').then((r) => r.json());
+    if (Array.isArray(res?.data) && res.data.length === 114) {
+      fullSel.innerHTML = '';
+      for (const s of res.data) {
+        const opt = document.createElement('option');
+        opt.value = String(s.nomor);
+        opt.textContent = `${s.nomor}. ${s.namaLatin} (${s.jumlahAyat} ayat)`;
+        fullSel.appendChild(opt);
+      }
+      fullSel.value = String(state.selectedSurahNum);
+    }
+  } catch {}
+}
+
+async function loadWebSurah(num) {
+  state.selectedSurahNum = num;
+  const fullSel = $('fullSurahSelect');
+  if (fullSel) fullSel.value = String(num);
   const sList = $('surahReaderList');
+  if (!webSurahCache.has(num)) {
+    const localFeat = FEATURED_SURAHS.find((s) => s.number === num);
+    if (sList) {
+      sList.innerHTML = '<div style="padding:14px;color:var(--muted);">Memuat teks surah...</div>';
+    }
+    try {
+      const res = await fetch(`https://equran.id/api/v2/surat/${num}`).then((r) => r.json());
+      if (Array.isArray(res?.data?.ayat) && res.data.ayat.length > 0) {
+        webSurahCache.set(
+          num,
+          res.data.ayat.map((a) => ({
+            n: a.nomorAyat,
+            ar: a.teksArab,
+            latin: a.teksLatin || '',
+            id: a.teksIndonesia || '',
+          })),
+        );
+      } else if (localFeat) {
+        webSurahCache.set(num, localFeat.ayahs);
+      }
+    } catch {
+      if (localFeat) webSurahCache.set(num, localFeat.ayahs);
+    }
+  }
+  renderQuotes();
+}
+
+function renderActiveWebSurahAyahs() {
+  const sList = $('surahReaderList');
+  if (!sList) return;
+  const localFeat = FEATURED_SURAHS.find((s) => s.number === state.selectedSurahNum);
+  const ayahs = webSurahCache.get(state.selectedSurahNum) || localFeat?.ayahs || [];
   sList.innerHTML = '';
-  for (const ay of activeSurah.ayahs) {
+  if (ayahs.length === 0) {
+    loadWebSurah(state.selectedSurahNum);
+    return;
+  }
+  for (const ay of ayahs) {
     const row = document.createElement('div');
     row.className = 'prayer-row';
     row.style.flexDirection = 'column';
@@ -1077,13 +1279,21 @@ function renderQuotes() {
     ar.style.textAlign = 'right';
     ar.style.color = 'var(--emerald-deep)';
     ar.textContent = `${ay.ar} ﴿${ay.n}﴾`;
+    row.appendChild(ar);
+
+    if (ay.latin) {
+      const lt = document.createElement('div');
+      lt.style.fontSize = '0.8rem';
+      lt.style.fontStyle = 'italic';
+      lt.style.color = 'var(--gold)';
+      lt.textContent = ay.latin;
+      row.appendChild(lt);
+    }
 
     const tr = document.createElement('div');
     tr.style.fontSize = '0.86rem';
     tr.style.color = 'var(--muted)';
     tr.textContent = `${ay.n}. ${ay.id}`;
-
-    row.appendChild(ar);
     row.appendChild(tr);
     sList.appendChild(row);
   }

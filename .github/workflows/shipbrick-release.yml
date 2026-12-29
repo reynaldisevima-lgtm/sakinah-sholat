@@ -252,8 +252,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="latest"
-          NOTES="Rilis otomatis SHIPBRICK (v${APP_VERSION_NAME}+${APP_BUILD_NUMBER}) — Sakinah Pengingat Sholat, Live Makkah Wallpaper, Alarm Pra-Adzan & Quote Al-Quran. Langsung klik file .apk (Android) atau .ipa (iOS Sideload) di bawah tanpa perlu ekstrak ZIP."
+          NOTES="Rilis otomatis SHIPBRICK (v${APP_VERSION_NAME}+${APP_BUILD_NUMBER}) — Sakinah Pengingat Sholat, Pembaca Al-Qur'an 114 Surah + Target Khatam 30 Hari Ramadhan, Stempel Kamera GPS/Jam, Live Makkah Wallpaper & Screensaver. Langsung klik file .apk (Android) atau .ipa (iOS Sideload) di bawah tanpa perlu ekstrak ZIP."
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            # Clean up old versioned APK/IPA assets so only the newest build stays in GitHub Release
+            OLD_ASSETS=$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name')
+            for asset in $OLD_ASSETS; do
+              if [ -n "$(ls release-assets/Sakinah-v*.apk 2>/dev/null || true)" ] && [[ "$asset" == Sakinah-v*.apk ]]; then
+                gh release delete-asset "$TAG" "$asset" --repo "${{ github.repository }}" --yes || true
+              fi
+              if [ -n "$(ls release-assets/Sakinah-v*.ipa 2>/dev/null || true)" ] && [[ "$asset" == Sakinah-v*.ipa ]]; then
+                gh release delete-asset "$TAG" "$asset" --repo "${{ github.repository }}" --yes || true
+              fi
+            done
             gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
             gh release edit "$TAG" --title "Sakinah Terbaru (Android APK & iOS IPA)" --notes "$NOTES" --latest --repo "${{ github.repository }}"
           else
