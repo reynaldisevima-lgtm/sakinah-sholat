@@ -747,10 +747,18 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             android.app.Notification.Builder(context)
         }
 
+        val largeIcon = try {
+            BitmapFactory.decodeResource(context.resources, R.mipmap.ic_launcher)
+        } catch (_: Exception) {
+            null
+        }
+
         val notification = builder
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setLargeIcon(largeIcon)
+            .setColor(0xFF114232.toInt())
             .setContentIntent(pi)
             .setCategory(android.app.Notification.CATEGORY_ALARM)
             .setAutoCancel(true)
