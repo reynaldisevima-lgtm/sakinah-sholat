@@ -52,7 +52,15 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
       _showSettingsButton = false;
     });
     try {
-      final dataUrl = await NativeBridge.capturePrayerPhoto(source: source);
+      final s = widget.state;
+      final dataUrl = await NativeBridge.capturePrayerPhoto(
+        source: source,
+        prayerName: s.lockTargetPrayer.label,
+        cityName: s.city.name,
+        latitude: s.city.latitude,
+        longitude: s.city.longitude,
+        hijriDate: s.hijriDate,
+      );
       if (dataUrl != null && dataUrl.startsWith('data:image/')) {
         final bytes = _decodeDataUrlOnce(dataUrl);
         setState(() {
@@ -231,10 +239,20 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
                           borderRadius: BorderRadius.circular(14),
                           child: Image.memory(
                             previewBytes,
-                            height: 180,
+                            height: 210,
                             width: double.infinity,
                             fit: BoxFit.cover,
                             gaplessPlayback: true,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          '✓ Stempel jam real-time, lokasi GPS & ID validasi tertanam otomatis pada foto',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Color(0xFFBEF264),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],

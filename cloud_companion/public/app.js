@@ -378,7 +378,7 @@ onAuthStateChanged(auth, (user) => {
   renderAuth();
 });
 
-function compressImageFile(file) {
+function compressImageFile(file, prayerLabel = '') {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca gambar'));
@@ -386,21 +386,98 @@ function compressImageFile(file) {
       const img = new Image();
       img.onerror = () => reject(new Error('Format gambar tidak valid'));
       img.onload = () => {
-        const maxSide = 720;
-        let { width, height } = img;
-        if (width > maxSide || height > maxSide) {
-          const scale = maxSide / Math.max(width, height);
-          width = Math.round(width * scale);
-          height = Math.round(height * scale);
-        }
+        const longest = Math.max(img.width, img.height);
+        const targetLongest = Math.min(Math.max(longest, 720), 960);
+        const scale = targetLongest / Math.max(1, longest);
+        const width = Math.max(480, Math.round(img.width * scale));
+        const height = Math.max(480, Math.round(img.height * scale));
         const canvas = document.createElement('canvas');
         canvas.width = width;
         canvas.height = height;
-        canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-        let quality = 0.68;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        // Burn permanent GPS + Real-Time Clock + Prayer Verification Stamp
+        const now = new Date();
+        const tzOffset = Math.round(-now.getTimezoneOffset() / 60);
+        const tzShort = tzOffset === 7 ? 'WIB' : tzOffset === 8 ? 'WITA' : tzOffset === 9 ? 'WIT' : `UTC${tzOffset >= 0 ? '+' : ''}${tzOffset}`;
+        const dateStr =
+          new Intl.DateTimeFormat('id-ID', {
+            weekday: 'short',
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hour12: false,
+          }).format(now) + ` ${tzShort}`;
+        const { active } = getCurrentAndNextPrayer();
+        const pName = prayerLabel || active?.label || 'Sholat';
+        const city = state.city?.name || 'Lokasi Perangkat';
+        const lat = typeof state.city?.lat === 'number' ? state.city.lat : null;
+        const lng = typeof state.city?.lng === 'number' ? state.city.lng : null;
+        const locLine = lat !== null && lng !== null
+          ? `${city}  •  GPS ${lat.toFixed(4)}, ${lng.toFixed(4)}`
+          : city;
+        const yy = String(now.getFullYear()).slice(-2);
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        const pCode = pName.slice(0, 2).toUpperCase();
+        const hash = Math.abs(
+          Array.from(`${now.getTime()}:${pName}:${lat}:${lng}`).reduce(
+            (acc, ch) => ((acc << 5) - acc + ch.charCodeAt(0)) | 0,
+            5381,
+          ),
+        )
+          .toString(16)
+          .toUpperCase()
+          .slice(0, 4)
+          .padStart(4, '0');
+        const verifyId = `ID: SKN-${yy}${mm}${dd}-${pCode}-${hash}`;
+
+        const pad = Math.round(width * 0.032);
+        const base = Math.max(14, Math.min(24, Math.round(width * 0.026)));
+        const bannerH = Math.round(base * 6.5 + pad * 1.4);
+        const bx = pad;
+        const by = height - bannerH - pad;
+        const bw = width - pad * 2;
+        ctx.save();
+        ctx.fillStyle = 'rgba(6, 28, 21, 0.84)';
+        ctx.strokeStyle = 'rgba(246, 220, 163, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bannerH, 16);
+        ctx.fill();
+        ctx.stroke();
+
+        const tx = bx + pad * 0.9;
+        let ty = by + pad * 0.85 + base;
+        ctx.fillStyle = '#F6DCA3';
+        ctx.font = `800 ${Math.round(base * 0.95)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillText(`SAKINAH • BUKTI SHOLAT ${pName.toUpperCase()}`, tx, ty);
+
+        ty += base * 1.55;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `700 ${base}px "Plus Jakarta Sans", sans-serif`;
+        const fullDate = state.hijriDate ? `${dateStr} • ${state.hijriDate}` : dateStr;
+        ctx.fillText(fullDate, tx, ty, bw - pad * 1.8);
+
+        ty += base * 1.45;
+        ctx.fillStyle = '#D8F3E8';
+        ctx.font = `600 ${Math.round(base * 0.9)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillText(locLine, tx, ty, bw - pad * 1.8);
+
+        ty += base * 1.35;
+        ctx.fillStyle = 'rgba(246, 220, 163, 0.85)';
+        ctx.font = `600 ${Math.round(base * 0.78)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillText(`${verifyId}  •  Terverifikasi Perangkat`, tx, ty, bw - pad * 1.8);
+        ctx.restore();
+
+        let quality = 0.74;
         let dataUrl = canvas.toDataURL('image/jpeg', quality);
-        while (dataUrl.length > 180000 && quality > 0.25) {
-          quality -= 0.1;
+        while (dataUrl.length > 220000 && quality > 0.3) {
+          quality -= 0.08;
           dataUrl = canvas.toDataURL('image/jpeg', quality);
         }
         resolve(dataUrl);

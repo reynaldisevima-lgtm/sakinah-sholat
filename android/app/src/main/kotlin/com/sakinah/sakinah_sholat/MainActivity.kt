@@ -13,6 +13,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -21,6 +26,7 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
 import android.media.AudioAttributes
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -29,16 +35,29 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+private data class PhotoStampMeta(
+    val source: String,
+    val prayerName: String,
+    val cityName: String,
+    val latitude: Double?,
+    val longitude: Double?,
+    val hijriDate: String
+)
 
 class MainActivity : FlutterActivity(), SensorEventListener {
     private val methodChannelName = "sakinah/native"
@@ -50,6 +69,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private val reqLocationPermission = 4005
 
     private var pendingPhotoResult: MethodChannel.Result? = null
+    private var pendingPhotoMeta: PhotoStampMeta? = null
+    private var pendingCameraFile: File? = null
     private var pendingAuthResult: MethodChannel.Result? = null
     private var pendingLocationResult: MethodChannel.Result? = null
     private var compassSink: EventChannel.EventSink? = null
@@ -69,7 +90,15 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                     }
                     "capturePrayerPhoto" -> {
                         val source = call.argument<String>("source") ?: "camera"
-                        launchPhotoPicker(source, result)
+                        val meta = PhotoStampMeta(
+                            source = source,
+                            prayerName = call.argument<String>("prayerName") ?: "Sholat",
+                            cityName = call.argument<String>("cityName") ?: "",
+                            latitude = call.argument<Number>("latitude")?.toDouble(),
+                            longitude = call.argument<Number>("longitude")?.toDouble(),
+                            hijriDate = call.argument<String>("hijriDate") ?: ""
+                        )
+                        launchPhotoPicker(meta, result)
                     }
                     "startWebAuth" -> {
                         val url = call.argument<String>("url") ?: ""
@@ -324,7 +353,7 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         }
     }
 
-    private fun launchPhotoPicker(source: String, result: MethodChannel.Result) {
+    private fun launchPhotoPicker(meta: PhotoStampMeta, result: MethodChannel.Result) {
         if (pendingPhotoResult != null) {
             result.success(null)
             return
@@ -336,7 +365,8 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         } catch (_: Exception) {}
 
         pendingPhotoResult = result
-        if (source == "camera") {
+        pendingPhotoMeta = meta
+        if (meta.source == "camera") {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
                 checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -352,14 +382,34 @@ class MainActivity : FlutterActivity(), SensorEventListener {
     private fun startCameraCaptureIntent() {
         try {
             val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            try {
+                val dir = File(cacheDir, "prayer_photos").apply { mkdirs() }
+                val file = File(dir, "prayer_${System.currentTimeMillis()}.jpg")
+                val uri = FileProvider.getUriForFile(
+                    this,
+                    "${packageName}.fileprovider",
+                    file
+                )
+                pendingCameraFile = file
+                intent.putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                intent.addFlags(
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+                pendingCameraFile = null
+            }
             @Suppress("DEPRECATION")
             startActivityForResult(intent, reqCamera)
         } catch (_: SecurityException) {
             isPickingPhoto = false
+            pendingCameraFile = null
+            pendingPhotoMeta = null
             pendingPhotoResult?.success("error:camera_permission_denied")
             pendingPhotoResult = null
         } catch (_: Exception) {
             isPickingPhoto = false
+            pendingCameraFile = null
+            pendingPhotoMeta = null
             pendingPhotoResult?.success("error:camera_unavailable")
             pendingPhotoResult = null
         }
@@ -588,8 +638,23 @@ class MainActivity : FlutterActivity(), SensorEventListener {
         if (requestCode == reqCamera || requestCode == reqGallery) {
             isPickingPhoto = false
             val callback = pendingPhotoResult
+            val meta = pendingPhotoMeta ?: PhotoStampMeta(
+                source = if (requestCode == reqCamera) "camera" else "gallery",
+                prayerName = "Sholat",
+                cityName = "",
+                latitude = null,
+                longitude = null,
+                hijriDate = ""
+            )
+            val cameraFile = pendingCameraFile
             pendingPhotoResult = null
-            if (resultCode != Activity.RESULT_OK || data == null) {
+            pendingPhotoMeta = null
+            pendingCameraFile = null
+
+            if (resultCode != Activity.RESULT_OK || (requestCode == reqGallery && data == null)) {
+                try {
+                    cameraFile?.delete()
+                } catch (_: Exception) {}
                 callback?.success(null)
                 if (strictPrayerLockActive) {
                     Handler(Looper.getMainLooper()).postDelayed({
@@ -602,11 +667,19 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 }
                 return
             }
+
             val bitmap: Bitmap? = if (requestCode == reqCamera) {
-                @Suppress("DEPRECATION")
-                data.extras?.get("data") as? Bitmap
+                val fromFile = if (cameraFile != null && cameraFile.exists() && cameraFile.length() > 0L) {
+                    decodeCameraFileWithExif(cameraFile)
+                } else {
+                    null
+                }
+                try {
+                    cameraFile?.delete()
+                } catch (_: Exception) {}
+                fromFile ?: (@Suppress("DEPRECATION") data?.extras?.get("data") as? Bitmap)
             } else {
-                data.data?.let { uri ->
+                data?.data?.let { uri ->
                     contentResolver.openInputStream(uri)?.use { stream ->
                         BitmapFactory.decodeStream(stream)
                     }
@@ -616,26 +689,213 @@ class MainActivity : FlutterActivity(), SensorEventListener {
                 callback?.success(null)
                 return
             }
-            callback?.success(encodeBitmapToDataUrl(bitmap))
+            val stamped = stampVerificationWatermark(bitmap, meta)
+            callback?.success(encodeBitmapToDataUrl(stamped))
         }
     }
 
-    private fun encodeBitmapToDataUrl(source: Bitmap): String {
-        val maxSide = 720
-        val longest = max(source.width, source.height)
-        val resized = if (longest > maxSide) {
-            val scale = maxSide.toFloat() / longest.toFloat()
-            Bitmap.createScaledBitmap(
-                source,
-                (source.width * scale).roundToInt(),
-                (source.height * scale).roundToInt(),
-                true
-            )
-        } else {
-            source
+    private fun decodeCameraFileWithExif(file: File): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            var sample = 1
+            val longest = max(bounds.outWidth, bounds.outHeight)
+            while (longest / sample > 1600) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+            val exif = try {
+                ExifInterface(file.absolutePath)
+            } catch (_: Exception) {
+                null
+            }
+            val angle = when (
+                exif?.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            ) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (angle == 0f) {
+                raw
+            } else {
+                val m = Matrix().apply { postRotate(angle) }
+                val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                if (rotated != raw) raw.recycle()
+                rotated
+            }
+        } catch (_: Exception) {
+            null
         }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun getQuickDeviceLocation(): Location? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val ok = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED ||
+                    checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (!ok) return null
+            }
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+            var best: Location? = null
+            for (p in listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )) {
+                val loc = try {
+                    lm.getLastKnownLocation(p)
+                } catch (_: Exception) {
+                    null
+                }
+                if (loc != null && (best == null || loc.time > best.time)) {
+                    best = loc
+                }
+            }
+            best
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun stampVerificationWatermark(source: Bitmap, meta: PhotoStampMeta): Bitmap {
+        // Normalize dimensions so watermark typography is always crisp & legible (720..960px)
+        val longest = max(source.width, source.height)
+        val targetLongest = longest.coerceIn(720, 960)
+        val scale = targetLongest.toFloat() / max(1, longest).toFloat()
+        val dstW = (source.width * scale).roundToInt().coerceAtLeast(480)
+        val dstH = (source.height * scale).roundToInt().coerceAtLeast(480)
+
+        val out = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val scaledSrc = Bitmap.createScaledBitmap(source, dstW, dstH, true)
+        canvas.drawBitmap(scaledSrc, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
+        if (scaledSrc != source) scaledSrc.recycle()
+
+        val now = Date()
+        val idLocale = Locale("id", "ID")
+        val tzShort = when ((TimeZone.getDefault().getOffset(now.time) / 3600000.0).roundToInt()) {
+            7 -> "WIB"
+            8 -> "WITA"
+            9 -> "WIT"
+            else -> TimeZone.getDefault().getDisplayName(false, TimeZone.SHORT, Locale.US)
+        }
+        val dateStr = SimpleDateFormat("EEE, dd MMM yyyy • HH:mm:ss", idLocale).format(now) + " $tzShort"
+        val idDate = SimpleDateFormat("yyMMdd", Locale.US).format(now)
+
+        val liveLoc = getQuickDeviceLocation()
+        val lat = liveLoc?.latitude ?: meta.latitude
+        val lng = liveLoc?.longitude ?: meta.longitude
+        val city = meta.cityName.ifBlank { "Lokasi Perangkat" }
+        val locStr = if (lat != null && lng != null) {
+            String.format(Locale.US, "%s  •  GPS %.4f, %.4f", city, lat, lng)
+        } else {
+            city
+        }
+
+        val prayerCode = meta.prayerName.take(2).uppercase(Locale.US)
+        val hashSeed = "${now.time}:${meta.prayerName}:$lat:$lng:${meta.source}".hashCode()
+        val hashHex = String.format(Locale.US, "%04X", hashSeed and 0xFFFF)
+        val verifyId = "ID: SKN-$idDate-$prayerCode-$hashHex"
+
+        val pad = dstW * 0.032f
+        val baseText = (dstW * 0.027f).coerceIn(14f, 24f)
+        val bannerH = baseText * 6.5f + pad * 1.4f
+        val rect = RectF(pad, dstH - bannerH - pad, dstW - pad, dstH - pad)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(214, 6, 28, 21)
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.argb(175, 246, 220, 163)
+        }
+        canvas.drawRoundRect(rect, 18f, 18f, bgPaint)
+        canvas.drawRoundRect(rect, 18f, 18f, borderPaint)
+
+        val innerX = rect.left + pad * 0.9f
+        var y = rect.top + pad * 0.85f + baseText
+
+        // Line 1: Title + Verified Source Pill
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F6DCA3")
+            textSize = baseText * 0.96f
+            isFakeBoldText = true
+        }
+        val headerText = "SAKINAH • BUKTI SHOLAT ${meta.prayerName.uppercase(Locale.getDefault())}"
+        canvas.drawText(headerText, innerX, y, titlePaint)
+
+        val isCamera = meta.source == "camera"
+        val badgeText = if (isCamera) "✓ KAMERA LANGSUNG" else "⚠ GALERI"
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isCamera) Color.parseColor("#0B2A1E") else Color.parseColor("#2B1A05")
+            textSize = baseText * 0.78f
+            isFakeBoldText = true
+        }
+        val badgeW = badgePaint.measureText(badgeText) + baseText * 1.1f
+        val badgeRect = RectF(
+            rect.right - pad * 0.8f - badgeW,
+            y - baseText * 0.95f,
+            rect.right - pad * 0.8f,
+            y + baseText * 0.32f
+        )
+        val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (isCamera) Color.parseColor("#BEF264") else Color.parseColor("#FBBF24")
+        }
+        canvas.drawRoundRect(badgeRect, 10f, 10f, badgeBg)
+        canvas.drawText(badgeText, badgeRect.left + baseText * 0.55f, y - baseText * 0.08f, badgePaint)
+
+        // Line 2: Real-time Date & Clock (+ Hijri)
+        y += baseText * 1.55f
+        val mainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = baseText * 1.02f
+            isFakeBoldText = true
+        }
+        val fullTimeLine = if (meta.hijriDate.isNotEmpty()) "$dateStr • ${meta.hijriDate}" else dateStr
+        canvas.drawText(fitText(fullTimeLine, mainPaint, rect.width() - pad * 1.8f), innerX, y, mainPaint)
+
+        // Line 3: Location + Live GPS Coordinates
+        y += baseText * 1.45f
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D8F3E8")
+            textSize = baseText * 0.92f
+        }
+        canvas.drawText(fitText(locStr, subPaint, rect.width() - pad * 1.8f), innerX, y, subPaint)
+
+        // Line 4: Verification ID
+        y += baseText * 1.35f
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(200, 246, 220, 163)
+            textSize = baseText * 0.8f
+        }
+        val footerText = "$verifyId  •  Terverifikasi Perangkat"
+        canvas.drawText(fitText(footerText, metaPaint, rect.width() - pad * 1.8f), innerX, y, metaPaint)
+
+        return out
+    }
+
+    private fun fitText(text: String, paint: Paint, maxW: Float): String {
+        if (paint.measureText(text) <= maxW) return text
+        var end = text.length
+        while (end > 3 && paint.measureText(text.substring(0, end) + "…") > maxW) {
+            end--
+        }
+        return text.substring(0, end) + "…"
+    }
+
+    private fun encodeBitmapToDataUrl(source: Bitmap): String {
         val out = ByteArrayOutputStream()
-        resized.compress(Bitmap.CompressFormat.JPEG, 68, out)
+        source.compress(Bitmap.CompressFormat.JPEG, 74, out)
         val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
         return "data:image/jpeg;base64,$b64"
     }

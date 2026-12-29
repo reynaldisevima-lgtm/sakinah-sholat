@@ -59,7 +59,15 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
       await widget.state.recordPrayerUdzur(key);
       return;
     }
-    final dataUrl = await NativeBridge.capturePrayerPhoto(source: source);
+    final s = widget.state;
+    final dataUrl = await NativeBridge.capturePrayerPhoto(
+      source: source,
+      prayerName: key.label,
+      cityName: s.city.name,
+      latitude: s.city.latitude,
+      longitude: s.city.longitude,
+      hijriDate: s.hijriDate,
+    );
     if (dataUrl != null && dataUrl.startsWith('data:image/')) {
       await widget.state
           .recordPrayerCompleted(prayerKey: key, photoDataUrl: dataUrl);

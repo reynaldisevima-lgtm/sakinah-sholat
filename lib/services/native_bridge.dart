@@ -17,12 +17,27 @@ class NativeBridge {
     }
   }
 
-  /// Opens camera or gallery and returns a compressed JPEG data URL (data:image/jpeg;base64,...).
-  static Future<String?> capturePrayerPhoto({required String source}) async {
+  /// Opens camera or gallery, stamps GPS + real-time clock + prayer verification watermark,
+  /// and returns a compressed JPEG data URL (data:image/jpeg;base64,...).
+  static Future<String?> capturePrayerPhoto({
+    required String source,
+    String prayerName = 'Sholat',
+    String cityName = '',
+    double? latitude,
+    double? longitude,
+    String hijriDate = '',
+  }) async {
     try {
       return await _channel.invokeMethod<String>(
         'capturePrayerPhoto',
-        {'source': source},
+        {
+          'source': source,
+          'prayerName': prayerName,
+          'cityName': cityName,
+          'latitude': latitude,
+          'longitude': longitude,
+          'hijriDate': hijriDate,
+        },
       );
     } on MissingPluginException {
       return null;

@@ -50,6 +50,7 @@ final class SakinahNativeBridge: NSObject,
   CLLocationManagerDelegate
 {
   private var pendingPhotoResult: FlutterResult?
+  private var pendingPhotoMeta: [String: Any] = [:]
   private var webAuthSession: ASWebAuthenticationSession?
   private var audioPlayer: AVAudioPlayer?
   private var locationManager: CLLocationManager?
@@ -61,8 +62,9 @@ final class SakinahNativeBridge: NSObject,
     case "getCurrentLocation":
       requestCurrentLocation(result: result)
     case "capturePrayerPhoto":
-      let args = call.arguments as? [String: Any]
-      let source = args?["source"] as? String ?? "camera"
+      let args = call.arguments as? [String: Any] ?? [:]
+      let source = args["source"] as? String ?? "camera"
+      pendingPhotoMeta = args
       presentImagePicker(source: source, result: result)
     case "startWebAuth":
       let args = call.arguments as? [String: Any]
@@ -229,6 +231,7 @@ final class SakinahNativeBridge: NSObject,
     picker.dismiss(animated: true)
     pendingPhotoResult?(nil)
     pendingPhotoResult = nil
+    pendingPhotoMeta = [:]
   }
 
   func imagePickerController(
@@ -236,13 +239,19 @@ final class SakinahNativeBridge: NSObject,
     didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
   ) {
     picker.dismiss(animated: true)
+    let meta = pendingPhotoMeta
+    pendingPhotoMeta = [:]
     guard let image = info[.originalImage] as? UIImage else {
       pendingPhotoResult?(nil)
       pendingPhotoResult = nil
       return
     }
-    let resized = resizeImage(image: image, maxSide: 720)
-    if let data = resized.jpegData(compressionQuality: 0.65) {
+    let stamped = stampVerificationWatermark(
+      image: image,
+      meta: meta,
+      isLiveCamera: picker.sourceType == .camera
+    )
+    if let data = stamped.jpegData(compressionQuality: 0.74) {
       pendingPhotoResult?("data:image/jpeg;base64,\(data.base64EncodedString())")
     } else {
       pendingPhotoResult?(nil)
@@ -250,14 +259,163 @@ final class SakinahNativeBridge: NSObject,
     pendingPhotoResult = nil
   }
 
-  private func resizeImage(image: UIImage, maxSide: CGFloat) -> UIImage {
-    let size = image.size
-    let maxDim = max(size.width, size.height)
-    guard maxDim > maxSide else { return image }
-    let scale = maxSide / maxDim
-    let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-    return UIGraphicsImageRenderer(size: newSize).image { _ in
+  private func stampVerificationWatermark(
+    image: UIImage,
+    meta: [String: Any],
+    isLiveCamera: Bool
+  ) -> UIImage {
+    let origSize = image.size
+    let maxDim = max(origSize.width, origSize.height)
+    let targetMax = min(max(maxDim, 720), 960)
+    let scale = maxDim > 0 ? (targetMax / maxDim) : 1.0
+    let dstW = max(480, (origSize.width * scale).rounded())
+    let dstH = max(480, (origSize.height * scale).rounded())
+    let newSize = CGSize(width: dstW, height: dstH)
+
+    let now = Date()
+    let fmt = DateFormatter()
+    fmt.locale = Locale(identifier: "id_ID")
+    fmt.dateFormat = "EEE, dd MMM yyyy • HH:mm:ss"
+    let tzHours = Int((Double(TimeZone.current.secondsFromGMT()) / 3600.0).rounded())
+    let tzShort: String
+    switch tzHours {
+    case 7: tzShort = "WIB"
+    case 8: tzShort = "WITA"
+    case 9: tzShort = "WIT"
+    default: tzShort = TimeZone.current.abbreviation() ?? "GMT"
+    }
+    let dateStr = "\(fmt.string(from: now)) \(tzShort)"
+
+    let idFmt = DateFormatter()
+    idFmt.locale = Locale(identifier: "en_US_POSIX")
+    idFmt.dateFormat = "yyMMdd"
+    let idDate = idFmt.string(from: now)
+
+    let prayerName = (meta["prayerName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let prayerLabel = (prayerName?.isEmpty == false ? prayerName! : "Sholat")
+    let cityRaw = (meta["cityName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cityLabel = (cityRaw?.isEmpty == false ? cityRaw! : "Lokasi Perangkat")
+    let hijriDate = (meta["hijriDate"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+    let liveCoord = locationManager?.location?.coordinate
+    let lat = liveCoord?.latitude ?? (meta["latitude"] as? Double)
+    let lng = liveCoord?.longitude ?? (meta["longitude"] as? Double)
+    let locStr: String
+    if let lat = lat, let lng = lng {
+      locStr = String(format: "%@  •  GPS %.4f, %.4f", cityLabel, lat, lng)
+    } else {
+      locStr = cityLabel
+    }
+
+    let prayerCode = String(prayerLabel.prefix(2)).uppercased()
+    let seedStr = "\(Int(now.timeIntervalSince1970)):\(prayerLabel):\(lat ?? 0):\(lng ?? 0):\(isLiveCamera)"
+    var hashVal: UInt32 = 5381
+    for b in seedStr.utf8 {
+      hashVal = ((hashVal << 5) &+ hashVal) &+ UInt32(b)
+    }
+    let verifyId = String(format: "ID: SKN-%@-%@-%04X", idDate, prayerCode, hashVal & 0xFFFF)
+
+    let rendererFormat = UIGraphicsImageRendererFormat()
+    rendererFormat.scale = 1.0
+    rendererFormat.opaque = true
+
+    return UIGraphicsImageRenderer(size: newSize, format: rendererFormat).image { ctx in
       image.draw(in: CGRect(origin: .zero, size: newSize))
+
+      let pad = dstW * 0.032
+      let baseFont = min(max(dstW * 0.026, 14), 24)
+      let bannerH = baseFont * 6.6 + pad * 1.4
+      let rect = CGRect(x: pad, y: dstH - bannerH - pad, width: dstW - pad * 2, height: bannerH)
+
+      let path = UIBezierPath(roundedRect: rect, cornerRadius: 18)
+      UIColor(red: 6/255, green: 28/255, blue: 21/255, alpha: 0.84).setFill()
+      path.fill()
+      UIColor(red: 246/255, green: 220/255, blue: 163/255, alpha: 0.70).setStroke()
+      path.lineWidth = 2.0
+      path.stroke()
+
+      let innerX = rect.minX + pad * 0.9
+      let maxTextW = rect.width - pad * 1.8
+      let para = NSMutableParagraphStyle()
+      para.lineBreakMode = .byTruncatingTail
+
+      // Line 1: Header + Source Badge
+      let titleY = rect.minY + pad * 0.65
+      let badgeText = isLiveCamera ? "✓ KAMERA LANGSUNG" : "⚠ GALERI"
+      let badgeAttrs: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: baseFont * 0.76, weight: .bold),
+        .foregroundColor: isLiveCamera
+          ? UIColor(red: 11/255, green: 42/255, blue: 30/255, alpha: 1)
+          : UIColor(red: 43/255, green: 26/255, blue: 5/255, alpha: 1),
+      ]
+      let badgeSize = (badgeText as NSString).size(withAttributes: badgeAttrs)
+      let badgeW = badgeSize.width + baseFont * 1.0
+      let badgeH = badgeSize.height + baseFont * 0.35
+      let badgeRect = CGRect(
+        x: rect.maxX - pad * 0.8 - badgeW,
+        y: titleY,
+        width: badgeW,
+        height: badgeH
+      )
+      let badgePath = UIBezierPath(roundedRect: badgeRect, cornerRadius: 9)
+      (isLiveCamera
+        ? UIColor(red: 190/255, green: 242/255, blue: 100/255, alpha: 1)
+        : UIColor(red: 251/255, green: 191/255, blue: 36/255, alpha: 1)
+      ).setFill()
+      badgePath.fill()
+      (badgeText as NSString).draw(
+        at: CGPoint(x: badgeRect.minX + baseFont * 0.5, y: badgeRect.minY + baseFont * 0.16),
+        withAttributes: badgeAttrs
+      )
+
+      let headerText = "SAKINAH • BUKTI SHOLAT \(prayerLabel.uppercased())"
+      let headerAttrs: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: baseFont * 0.94, weight: .heavy),
+        .foregroundColor: UIColor(red: 246/255, green: 220/255, blue: 163/255, alpha: 1),
+        .paragraphStyle: para,
+      ]
+      (headerText as NSString).draw(
+        in: CGRect(x: innerX, y: titleY, width: max(60, maxTextW - badgeW - 8), height: baseFont * 1.4),
+        withAttributes: headerAttrs
+      )
+
+      // Line 2: Real-time Date & Clock (+ Hijri)
+      let line2Y = titleY + baseFont * 1.65
+      let fullTimeLine = hijriDate.isEmpty ? dateStr : "\(dateStr) • \(hijriDate)"
+      let timeAttrs: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: baseFont * 1.0, weight: .bold),
+        .foregroundColor: UIColor.white,
+        .paragraphStyle: para,
+      ]
+      (fullTimeLine as NSString).draw(
+        in: CGRect(x: innerX, y: line2Y, width: maxTextW, height: baseFont * 1.4),
+        withAttributes: timeAttrs
+      )
+
+      // Line 3: Location + GPS Coordinates
+      let line3Y = line2Y + baseFont * 1.48
+      let locAttrs: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: baseFont * 0.90, weight: .medium),
+        .foregroundColor: UIColor(red: 216/255, green: 243/255, blue: 232/255, alpha: 1),
+        .paragraphStyle: para,
+      ]
+      (locStr as NSString).draw(
+        in: CGRect(x: innerX, y: line3Y, width: maxTextW, height: baseFont * 1.4),
+        withAttributes: locAttrs
+      )
+
+      // Line 4: Verification ID
+      let line4Y = line3Y + baseFont * 1.38
+      let footAttrs: [NSAttributedString.Key: Any] = [
+        .font: UIFont.systemFont(ofSize: baseFont * 0.78, weight: .semibold),
+        .foregroundColor: UIColor(red: 246/255, green: 220/255, blue: 163/255, alpha: 0.82),
+        .paragraphStyle: para,
+      ]
+      let footText = "\(verifyId)  •  Terverifikasi Perangkat"
+      (footText as NSString).draw(
+        in: CGRect(x: innerX, y: line4Y, width: maxTextW, height: baseFont * 1.3),
+        withAttributes: footAttrs
+      )
     }
   }
 
