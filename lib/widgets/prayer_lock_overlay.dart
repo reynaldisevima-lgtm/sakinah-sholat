@@ -18,6 +18,7 @@ class PrayerLockOverlay extends StatefulWidget {
 
 class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
   String? _capturedPhotoDataUrl;
+  Uint8List? _capturedPhotoBytes;
   bool _busy = false;
   String? _errorMsg;
   bool _showSettingsButton = false;
@@ -34,6 +35,16 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
     super.dispose();
   }
 
+  Uint8List? _decodeDataUrlOnce(String dataUrl) {
+    final idx = dataUrl.indexOf(',');
+    if (idx < 0) return null;
+    try {
+      return base64Decode(dataUrl.substring(idx + 1));
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _pickPhoto(String source) async {
     setState(() {
       _busy = true;
@@ -43,7 +54,11 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
     try {
       final dataUrl = await NativeBridge.capturePrayerPhoto(source: source);
       if (dataUrl != null && dataUrl.startsWith('data:image/')) {
-        setState(() => _capturedPhotoDataUrl = dataUrl);
+        final bytes = _decodeDataUrlOnce(dataUrl);
+        setState(() {
+          _capturedPhotoDataUrl = dataUrl;
+          _capturedPhotoBytes = bytes;
+        });
       } else if (dataUrl == 'error:camera_permission_denied') {
         setState(() {
           _errorMsg =
@@ -86,20 +101,9 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
         setState(() {
           _busy = false;
           _capturedPhotoDataUrl = null;
+          _capturedPhotoBytes = null;
         });
       }
-    }
-  }
-
-  Uint8List? _decodePreview() {
-    final dataUrl = _capturedPhotoDataUrl;
-    if (dataUrl == null) return null;
-    final idx = dataUrl.indexOf(',');
-    if (idx < 0) return null;
-    try {
-      return base64Decode(dataUrl.substring(idx + 1));
-    } catch (_) {
-      return null;
     }
   }
 
@@ -109,7 +113,7 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
     final timeStr = widget.state.prayerTimes[target] ?? '--:--';
     final sholatQuotes = quranQuotes.where((q) => q.mood == 'sholat').toList();
     final quote = sholatQuotes[target.index % sholatQuotes.length];
-    final previewBytes = _decodePreview();
+    final previewBytes = _capturedPhotoBytes;
 
     return PopScope(
       canPop: false,
@@ -230,6 +234,7 @@ class _PrayerLockOverlayState extends State<PrayerLockOverlay> {
                             height: 180,
                             width: double.infinity,
                             fit: BoxFit.cover,
+                            gaplessPlayback: true,
                           ),
                         ),
                       ],

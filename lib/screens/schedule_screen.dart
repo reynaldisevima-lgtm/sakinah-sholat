@@ -406,7 +406,13 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                 if (photoBytes != null)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.memory(photoBytes, width: 44, height: 44, fit: BoxFit.cover),
+                    child: Image.memory(
+                      photoBytes,
+                      width: 44,
+                      height: 44,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                    ),
                   )
                 else
                   Container(

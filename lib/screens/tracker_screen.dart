@@ -173,6 +173,7 @@ class TrackerScreen extends StatelessWidget {
                                     bytes,
                                     width: double.infinity,
                                     fit: BoxFit.cover,
+                                    gaplessPlayback: true,
                                   )
                                 : Container(color: const Color(0xFFE5F1EC)),
                           ),

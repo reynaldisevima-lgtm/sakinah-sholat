@@ -133,15 +133,24 @@ class PrayerLog {
   final String city;
   final String updatedAt;
 
+  static final Map<String, Uint8List> _decodedCache = <String, Uint8List>{};
+
   bool get isDone => status == 'completed' || status == 'udzur';
   bool get hasPhoto => photoDataUrl.startsWith('data:image/');
 
   Uint8List? decodePhotoBytes() {
     if (!hasPhoto) return null;
+    final cached = _decodedCache[photoDataUrl];
+    if (cached != null) return cached;
     final comma = photoDataUrl.indexOf(',');
     if (comma < 0) return null;
     try {
-      return base64Decode(photoDataUrl.substring(comma + 1));
+      final bytes = base64Decode(photoDataUrl.substring(comma + 1));
+      if (_decodedCache.length >= 60) {
+        _decodedCache.remove(_decodedCache.keys.first);
+      }
+      _decodedCache[photoDataUrl] = bytes;
+      return bytes;
     } catch (_) {
       return null;
     }
